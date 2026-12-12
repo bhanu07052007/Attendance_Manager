@@ -1,0 +1,10 @@
+{
+  "description": "A student portal for IIITDM students to track attendance, manage class schedules, review absence history, and check daily mess menus.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

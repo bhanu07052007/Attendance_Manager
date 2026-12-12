@@ -1,0 +1,81 @@
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+
+  /* Backgrounds */
+  --color-ink: #000000;
+  --color-sunken: #0a0a0a;
+  --color-side: #111111;
+  --color-card: #181818;
+  --color-card-2: #222222;
+  --color-raised: #292929;
+  --color-field: #252525;
+  --color-hover: #303030;
+
+  /* Text */
+  --color-fg: #ffffff;
+  --color-fg-2: #e0e0e0;
+  --color-fg-3: #bdbdbd;
+  --color-fg-4: #888888;
+
+  /* Borders */
+  --color-line: #383838;
+  --color-line-2: #292929;
+
+  /* Progress tones */
+  --color-tone-good: #ffffff;
+  --color-tone-near: #bdbdbd;
+  --color-tone-low: #5e5e5e;
+  --color-track: #2c2c2c;
+
+  --shadow-card: 0 1px 0 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px -16px rgb(0 0 0 / 0.9);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  body {
+    background: var(--color-ink);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-feature-settings: 'ss01', 'cv11';
+  }
+  ::selection {
+    background: #ffffff;
+    color: #000000;
+  }
+  input[type='date']::-webkit-calendar-picker-indicator {
+    filter: invert(1);
+    opacity: 0.7;
+    cursor: pointer;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #383838 transparent;
+  }
+}
+
+@layer utilities {
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  .hatch {
+    background-image: repeating-linear-gradient(
+      135deg,
+      #1c1c1c 0 6px,
+      #242424 6px 12px
+    );
+  }
+  .grid-lines {
+    background-image:
+      linear-gradient(to right, rgb(255 255 255 / 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(255 255 255 / 0.045) 1px, transparent 1px);
+    background-size: 48px 48px;
+  }
+}
