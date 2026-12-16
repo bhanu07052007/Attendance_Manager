@@ -12,7 +12,7 @@ import {
 } from '../data/academic'
 import { addDays, dayIndex, startOfDay, toISO } from './dates'
 
-export const TARGET = 0.75
+export const TARGET = 0.85
 
 export type Mark = 'present' | 'absent' | 'unmarked'
 export type RecordStatus = 'present' | 'absent' | 'cancelled'
