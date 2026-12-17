@@ -1,0 +1,10 @@
+### Student Registration
+
+POST http://localhost:5000/api/auth/register
+Content-Type: application/json
+
+{
+    "name": "Bhanu",
+    "email": "cs24b1032@iiitdm.ac.in",
+    "password": "Test@12345"
+}
