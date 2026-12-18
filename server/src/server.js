@@ -1,6 +1,6 @@
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
 import connectDB from "./db.js";
 import studentRoutes from "./routes/studentRoutes.js";
 import subjectRoutes from "./routes/subjectRoutes.js";
@@ -8,7 +8,6 @@ import timetableRoutes from "./routes/timetableRoutes.js";
 import attendanceRoutes from "./routes/attendanceRoutes.js";
 import messRoutes from "./routes/messRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
-dotenv.config();
 
 const app = express();
 
