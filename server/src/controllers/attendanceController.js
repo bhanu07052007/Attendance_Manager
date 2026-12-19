@@ -2,11 +2,13 @@ import { attendanceRecords } from "../data/store.js";
 
 export const markAttendance = (req, res) => {
 
-    const { studentId, subjectId, date, status } = req.body;
+    const { subjectId, date, status } = req.body;
+
+    const studentId = req.user.id;
 
     const validStatuses = ["Present", "Absent", "Cancelled"];
 
-    if (!studentId || !subjectId || !date || !validStatuses.includes(status)) {
+    if (!subjectId || !date || !validStatuses.includes(status)) {
         return res.status(400).json({
             success: false,
             message: "Invalid attendance information"
@@ -31,11 +33,13 @@ export const markAttendance = (req, res) => {
 
 export const getAttendance = (req, res) => {
 
+    const studentId = req.user.id;
+
     const records = attendanceRecords.filter(
-        record => record.studentId === req.params.studentId
+        record => record.studentId === studentId
     );
 
-    res.json({
+    res.status(200).json({
         success: true,
         data: records
     });

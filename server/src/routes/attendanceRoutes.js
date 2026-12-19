@@ -5,10 +5,12 @@ import {
     getAttendance
 } from "../controllers/attendanceController.js";
 
+import authMiddleware from "../middleware/authMiddleware.js";
+
 const router = express.Router();
 
-router.post("/", markAttendance);
+router.post("/", authMiddleware, markAttendance);
 
-router.get("/:studentId", getAttendance);
+router.get("/", authMiddleware, getAttendance);
 
 export default router;
