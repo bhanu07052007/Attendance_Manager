@@ -1,4 +1,3 @@
-//this is the user identification model in this structure only the fronteden will communicate
 import mongoose from "mongoose";
 
 const userSchema = new mongoose.Schema({
@@ -33,9 +32,7 @@ const userSchema = new mongoose.Schema({
         default: false
     }
 
-}, {
-    timestamps: true
-});
+}, { timestamps: true });
 
 const User = mongoose.model("User", userSchema);
 
