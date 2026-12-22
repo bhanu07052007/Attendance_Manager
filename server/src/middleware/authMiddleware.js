@@ -2,6 +2,7 @@ import jwt from "jsonwebtoken";
 
 const authMiddleware = (req, res, next) => {
     try {
+
         // Extract token from Authorization header
         const authHeader = req.headers.authorization;
 
@@ -15,19 +16,40 @@ const authMiddleware = (req, res, next) => {
         const token = authHeader.split(" ")[1];
 
         // Verify JWT
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        const decoded = jwt.verify(
+            token,
+            process.env.JWT_SECRET
+        );
+
+        // Extract authenticated student ID
+        const studentId =
+            decoded.id ||
+            decoded._id ||
+            decoded.userId ||
+            decoded.sub;
+
+        if (!studentId) {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid authentication token."
+            });
+        }
 
         // Attach authenticated student information
-        req.user = decoded;
+        req.user = {
+            ...decoded,
+            id: studentId
+        };
 
-        // Continue to controller
         next();
 
     } catch (error) {
+
         return res.status(401).json({
             success: false,
             message: "Invalid or expired token."
         });
+
     }
 };
 

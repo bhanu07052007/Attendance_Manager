@@ -11,7 +11,8 @@ const subjectSchema = new mongoose.Schema({
     code: {
         type: String,
         required: true,
-        trim: true
+        trim: true,
+        uppercase: true
     },
 
     student: {
@@ -22,7 +23,8 @@ const subjectSchema = new mongoose.Schema({
 
     credits: {
         type: Number,
-        default: 0
+        default: 0,
+        min: 0
     }
 
 }, { timestamps: true });
