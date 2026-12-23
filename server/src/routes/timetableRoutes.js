@@ -1,14 +1,30 @@
 import express from "express";
 
 import {
-    addTimetable,
-    getTimetable
+    createTimetable,
+    getTimetable,
+    updateTimetable,
+    deleteTimetable
 } from "../controllers/timetableController.js";
+
+import authMiddleware from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-router.post("/", addTimetable);
+// All timetable operations require authentication
 
-router.get("/:studentId", getTimetable);
+router.use(authMiddleware);
+
+// CREATE
+router.post("/", createTimetable);
+
+// READ
+router.get("/", getTimetable);
+
+// UPDATE
+router.put("/:id", updateTimetable);
+
+// DELETE
+router.delete("/:id", deleteTimetable);
 
 export default router;

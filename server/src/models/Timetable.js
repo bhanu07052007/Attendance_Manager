@@ -16,6 +16,7 @@ const timetableSchema = new mongoose.Schema({
 
     day: {
         type: String,
+        required: true,
         enum: [
             "Monday",
             "Tuesday",
@@ -24,8 +25,7 @@ const timetableSchema = new mongoose.Schema({
             "Friday",
             "Saturday",
             "Sunday"
-        ],
-        required: true
+        ]
     },
 
     startTime: {
@@ -40,16 +40,15 @@ const timetableSchema = new mongoose.Schema({
 
     classroom: {
         type: String,
+        trim: true,
         default: ""
     }
 
 }, { timestamps: true });
 
-timetableSchema.index({
-    student: 1,
-    day: 1
-});
-
-const Timetable = mongoose.model("Timetable", timetableSchema);
+const Timetable = mongoose.model(
+    "Timetable",
+    timetableSchema
+);
 
 export default Timetable;
