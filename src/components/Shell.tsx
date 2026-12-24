@@ -11,10 +11,11 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react'
-import { NOTICES, STUDENT } from '../data/academic'
+import { NOTICES } from '../data/academic'
 import { fmtShort, fromISO } from '../lib/dates'
-import { fmtPct, type Stats } from '../lib/attendance'
+import { fmtPct } from '../lib/attendance'
 import { useNow } from '../lib/useNow'
+import type { AuthUser, OverallSummary } from '../types/api'
 import { IconButton, Logo, cx } from './ui'
 
 export type Page = 'dashboard' | 'calculator' | 'mess' | 'history'
@@ -40,7 +41,28 @@ function useOutside(ref: React.RefObject<HTMLElement | null>, onOut: () => void)
   }, [ref, onOut])
 }
 
-function Header({ onNavigate, onLogout, onMenu }: { onNavigate: (p: Page) => void; onLogout: () => void; onMenu: () => void }) {
+function initialsOf(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return 'ST'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+}
+
+function firstNameOf(name: string) {
+  return name.trim().split(/\s+/)[0] || 'Student'
+}
+
+function Header({
+  user,
+  onNavigate,
+  onLogout,
+  onMenu,
+}: {
+  user: AuthUser
+  onNavigate: (p: Page) => void
+  onLogout: () => void
+  onMenu: () => void
+}) {
   const now = useNow()
   const [bell, setBell] = useState(false)
   const [profile, setProfile] = useState(false)
@@ -49,6 +71,8 @@ function Header({ onNavigate, onLogout, onMenu }: { onNavigate: (p: Page) => voi
   useOutside(bellRef, () => setBell(false))
   useOutside(profRef, () => setProfile(false))
   const notices = NOTICES.slice(0, 5)
+  const initials = initialsOf(user.name)
+  const firstName = firstNameOf(user.name)
 
   return (
     <header className="sticky top-0 z-40 border-b border-line-2 bg-ink/90 backdrop-blur-md">
@@ -59,7 +83,7 @@ function Header({ onNavigate, onLogout, onMenu }: { onNavigate: (p: Page) => voi
         <div className="mx-2 hidden h-8 w-px bg-line-2 md:block" />
         <div className="hidden min-w-0 md:block">
           <div className="truncate text-sm font-medium text-fg">
-            {greeting(now.getHours())}, {STUDENT.firstName}
+            {greeting(now.getHours())}, {firstName}
           </div>
           <div className="truncate text-xs text-fg-3">Welcome back to your academic day</div>
         </div>
@@ -110,22 +134,20 @@ function Header({ onNavigate, onLogout, onMenu }: { onNavigate: (p: Page) => voi
               aria-expanded={profile}
             >
               <span className="inline-flex size-8 items-center justify-center rounded-full border border-line bg-raised text-xs font-semibold text-fg">
-                AM
+                {initials}
               </span>
               <span className="hidden text-left leading-tight lg:block">
-                <span className="block text-[13px] font-medium text-fg">{STUDENT.name}</span>
-                <span className="block text-[11px] text-fg-3 tabular">{STUDENT.roll}</span>
+                <span className="block text-[13px] font-medium text-fg">{user.name}</span>
+                <span className="block text-[11px] text-fg-3">{user.email}</span>
               </span>
               <ChevronDown className="hidden size-4 text-fg-3 lg:block" />
             </button>
             {profile && (
               <div className="absolute right-0 mt-2 w-64 rounded-xl border border-line bg-card p-2 shadow-card">
                 <div className="px-3 py-2">
-                  <div className="text-sm font-medium text-fg">{STUDENT.name}</div>
-                  <div className="text-xs text-fg-3">{STUDENT.roll}</div>
-                  <div className="mt-1 text-xs text-fg-3">
-                    {STUDENT.programme} · {STUDENT.semester}
-                  </div>
+                  <div className="text-sm font-medium text-fg">{user.name}</div>
+                  <div className="truncate text-xs text-fg-3">{user.email}</div>
+                  <div className="mt-1 text-xs text-fg-3 capitalize">{user.role}</div>
                 </div>
                 <div className="my-1 h-px bg-line-2" />
                 <button
@@ -152,12 +174,15 @@ function SidebarNav({
   onNavigate,
   onLogout,
   overall,
+  analyticsLoading,
 }: {
   page: Page
   onNavigate: (p: Page) => void
   onLogout: () => void
-  overall: Stats
+  overall: OverallSummary | null
+  analyticsLoading?: boolean
 }) {
+  const target = overall?.requiredPercentage ?? 0
   return (
     <nav aria-label="Main navigation" className="flex h-full flex-col p-4">
       <div className="px-2 pb-3 text-[11px] font-medium tracking-[0.14em] text-fg-4 uppercase">Navigation</div>
@@ -191,17 +216,34 @@ function SidebarNav({
           className="w-full rounded-xl border border-line bg-card p-4 text-left transition-colors hover:bg-card-2"
         >
           <div className="text-[11px] font-medium tracking-wide text-fg-3 uppercase">Overall attendance</div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-semibold text-fg tabular">{fmtPct(overall.pct)}</span>
-            <span className="text-xs text-fg-3">target 75%</span>
-          </div>
-          <div className="relative mt-3 h-1.5 rounded-full bg-track">
-            <div className="h-full rounded-full bg-fg" style={{ width: `${Math.min(100, overall.pct)}%` }} />
-            <span className="absolute -top-1 h-3.5 w-0.5 rounded bg-fg-3" style={{ left: '75%' }} />
-          </div>
-          <div className="mt-2 text-xs text-fg-3 tabular">
-            {overall.attended} of {overall.conducted} classes attended
-          </div>
+          {analyticsLoading ? (
+            <div className="mt-2 text-xs text-fg-3">Loading attendance…</div>
+          ) : overall ? (
+            <>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-2xl font-semibold text-fg tabular">
+                  {overall.conducted > 0 ? fmtPct(overall.pct) : '—'}
+                </span>
+                {target > 0 && <span className="text-xs text-fg-3">target {target}%</span>}
+              </div>
+              <div className="relative mt-3 h-1.5 rounded-full bg-track">
+                <div
+                  className="h-full rounded-full bg-fg"
+                  style={{ width: `${Math.min(100, overall.conducted > 0 ? overall.pct : 0)}%` }}
+                />
+                {target > 0 && (
+                  <span className="absolute -top-1 h-3.5 w-0.5 rounded bg-fg-3" style={{ left: `${target}%` }} />
+                )}
+              </div>
+              <div className="mt-2 text-xs text-fg-3 tabular">
+                {overall.conducted > 0
+                  ? `${overall.attended} of ${overall.conducted} classes attended`
+                  : 'No attendance recorded yet'}
+              </div>
+            </>
+          ) : (
+            <div className="mt-2 text-xs text-fg-3">Open calculator to configure or view analytics.</div>
+          )}
         </button>
         <button
           onClick={onLogout}
@@ -216,16 +258,20 @@ function SidebarNav({
 }
 
 export function AppShell({
+  user,
   page,
   onNavigate,
   onLogout,
   overall,
+  analyticsLoading,
   children,
 }: {
+  user: AuthUser
   page: Page
   onNavigate: (p: Page) => void
   onLogout: () => void
-  overall: Stats
+  overall: OverallSummary | null
+  analyticsLoading?: boolean
   children: ReactNode
 }) {
   const [drawer, setDrawer] = useState(false)
@@ -235,11 +281,11 @@ export function AppShell({
   }
   return (
     <div className="min-h-screen bg-sunken">
-      <Header onNavigate={go} onLogout={onLogout} onMenu={() => setDrawer(true)} />
+      <Header user={user} onNavigate={go} onLogout={onLogout} onMenu={() => setDrawer(true)} />
       <div className="flex">
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
         <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] w-64 shrink-0 border-l border-line-2 bg-side lg:block">
-          <SidebarNav page={page} onNavigate={go} onLogout={onLogout} overall={overall} />
+          <SidebarNav page={page} onNavigate={go} onLogout={onLogout} overall={overall} analyticsLoading={analyticsLoading} />
         </aside>
       </div>
 
@@ -254,7 +300,7 @@ export function AppShell({
               </IconButton>
             </div>
             <div className="flex-1">
-              <SidebarNav page={page} onNavigate={go} onLogout={onLogout} overall={overall} />
+              <SidebarNav page={page} onNavigate={go} onLogout={onLogout} overall={overall} analyticsLoading={analyticsLoading} />
             </div>
           </aside>
         </div>

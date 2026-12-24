@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import axios from 'axios'
 import { AppShell, type Page } from './components/Shell'
 import { SLOTS, TIMETABLE, TODAY, isCancelled } from './data/academic'
 import { dayIndex, minutesOf, toMinutes } from './lib/dates'
-import { overallStats, withTodayMarks, type Mark } from './lib/attendance'
+import { type Mark } from './lib/attendance'
+import { getApiErrorMessage, setUnauthorizedHandler } from './services/api'
+import { clearSession, getStoredSession } from './services/authService'
+import { computeOverallSummary, getAttendanceAnalytics } from './services/attendanceService'
+import type { AttendanceAnalyticsResponse, AuthUser } from './types/api'
 import { Login } from './pages/Login'
 import { Dashboard } from './pages/Dashboard'
 import { AttendanceCalculator } from './pages/AttendanceCalculator'
@@ -16,7 +21,7 @@ const TITLES: Record<Page, string> = {
   history: 'Absence History',
 }
 
-/** Sample starting state: the first finished class of the day is already marked present. */
+/** Sample starting state for Dashboard's interactive daily schedule view. */
 function initialMarks(): Record<number, Mark> {
   const day = dayIndex(TODAY)
   if (day > 5) return {}
@@ -27,34 +32,113 @@ function initialMarks(): Record<number, Mark> {
 }
 
 export default function App() {
-  const [authed, setAuthed] = useState(false)
+  const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null)
+  const [sessionMessage, setSessionMessage] = useState<string | null>(null)
   const [page, setPage] = useState<Page>('dashboard')
   const [marks, setMarks] = useState<Record<number, Mark>>(initialMarks)
 
-  const records = useMemo(() => withTodayMarks(marks), [marks])
-  const overall = useMemo(() => overallStats(records), [records])
+  const [analytics, setAnalytics] = useState<AttendanceAnalyticsResponse | null>(null)
+  const [analyticsLoading, setAnalyticsLoading] = useState(false)
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null)
+  const [settingsMissing, setSettingsMissing] = useState(false)
+
+  const handleLogout = useCallback((reason?: string) => {
+    clearSession()
+    setUser(null)
+    setAnalytics(null)
+    setAnalyticsError(null)
+    setSettingsMissing(false)
+    setPage('dashboard')
+    setSessionMessage(reason ?? null)
+  }, [])
 
   useEffect(() => {
-    document.title = authed ? `${TITLES[page]} · IIITDM Attendance System` : 'Sign In · IIITDM Attendance System'
-    window.scrollTo({ top: 0 })
-  }, [authed, page])
+    setUnauthorizedHandler((msg) => {
+      handleLogout(msg || 'Your session has expired. Please sign in again.')
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [handleLogout])
 
-  if (!authed)
+  const loadAnalytics = useCallback(async () => {
+    setAnalyticsLoading(true)
+    setAnalyticsError(null)
+    setSettingsMissing(false)
+    try {
+      const response = await getAttendanceAnalytics()
+      setAnalytics(response)
+    } catch (error) {
+      if (
+        axios.isAxiosError(error) &&
+        error.response?.status === 400 &&
+        typeof error.response?.data?.message === 'string' &&
+        error.response.data.message.toLowerCase().includes('settings')
+      ) {
+        setAnalytics(null)
+        setSettingsMissing(true)
+        setAnalyticsError(error.response.data.message)
+      } else if (axios.isAxiosError(error) && error.response?.status === 401) {
+        // Unauthorized handler already clears session and shows login.
+        return
+      } else {
+        setAnalytics(null)
+        setAnalyticsError(getApiErrorMessage(error, 'Unable to load attendance analytics.'))
+      }
+    } finally {
+      setAnalyticsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (user) {
+      void loadAnalytics()
+    }
+  }, [user, loadAnalytics])
+
+  const overall = useMemo(
+    () => (analytics ? computeOverallSummary(analytics.data, analytics.settings) : null),
+    [analytics],
+  )
+
+  useEffect(() => {
+    document.title = user ? `${TITLES[page]} · IIITDM Attendance System` : 'Sign In · IIITDM Attendance System'
+    window.scrollTo({ top: 0 })
+  }, [user, page])
+
+  if (!user) {
     return (
       <Login
-        onSignIn={() => {
+        sessionMessage={sessionMessage}
+        onSignIn={(authenticatedUser) => {
+          setSessionMessage(null)
           setPage('dashboard')
-          setAuthed(true)
+          setUser(authenticatedUser)
         }}
       />
     )
+  }
 
   return (
-    <AppShell page={page} onNavigate={setPage} onLogout={() => setAuthed(false)} overall={overall}>
+    <AppShell
+      user={user}
+      page={page}
+      onNavigate={setPage}
+      onLogout={() => handleLogout()}
+      overall={overall}
+      analyticsLoading={analyticsLoading}
+    >
       {page === 'dashboard' && <Dashboard marks={marks} onMark={(slot, m) => setMarks((p) => ({ ...p, [slot]: m }))} />}
-      {page === 'calculator' && <AttendanceCalculator records={records} />}
+      {page === 'calculator' && (
+        <AttendanceCalculator
+          user={user}
+          analytics={analytics}
+          loading={analyticsLoading}
+          error={analyticsError}
+          settingsMissing={settingsMissing}
+          onRetry={loadAnalytics}
+        />
+      )}
       {page === 'mess' && <MessMenu />}
-      {page === 'history' && <AbsenceHistory records={records} />}
+      {page === 'history' && <AbsenceHistory />}
     </AppShell>
   )
 }

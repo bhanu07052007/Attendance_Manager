@@ -1,19 +1,57 @@
-import { useMemo, useState } from 'react'
-import { BookOpen, CircleCheck, CircleX, Minus, Plus, Sigma, Target, TriangleAlert, UserRound } from 'lucide-react'
-import { STUDENT, SUBJECTS, type Subject } from '../data/academic'
+import { useMemo, useState, type FormEvent } from 'react'
 import {
-  TARGET,
-  fmtPct,
-  maxMissable,
-  overallStats,
-  percent,
-  requiredToReach,
-  subjectStats,
-  toneOf,
-  type AttendanceRecord,
-  type Stats,
-} from '../lib/attendance'
-import { Card, CardHeader, IconButton, PageHeader, Pill, ProgressRing, Select, Stat, ToneBadge, cx } from '../components/ui'
+  BookOpen,
+  CircleCheck,
+  CircleX,
+  LoaderCircle,
+  Minus,
+  Plus,
+  RefreshCw,
+  Settings,
+  ShieldCheck,
+  Target,
+  TriangleAlert,
+} from 'lucide-react'
+import { fmtPct, type Tone } from '../lib/attendance'
+import { fmtMedium } from '../lib/dates'
+import { getApiErrorMessage } from '../services/api'
+import { computeOverallSummary, saveAttendanceSettings } from '../services/attendanceService'
+import type {
+  AttendanceAnalyticsResponse,
+  AttendanceSettings,
+  AuthUser,
+  OverallSummary,
+  SubjectAttendanceAnalytics,
+} from '../types/api'
+import {
+  Button,
+  Card,
+  CardHeader,
+  IconButton,
+  Input,
+  Label,
+  PageHeader,
+  Pill,
+  ProgressRing,
+  Select,
+  Stat,
+  ToneBadge,
+  cx,
+} from '../components/ui'
+
+function toneForPercentage(pct: number, required: number, safeTarget: number, hasRecords: boolean): Tone {
+  if (!hasRecords) return 'near'
+  if (pct >= safeTarget) return 'good'
+  if (pct >= required) return 'near'
+  return 'low'
+}
+
+function toneLabelFor(tone: Tone, required: number, safeTarget: number, hasRecords: boolean): string {
+  if (!hasRecords) return 'No records yet'
+  if (tone === 'good') return `Safe (≥ ${safeTarget}%)`
+  if (tone === 'near') return `Between ${required}% & ${safeTarget}%`
+  return `Below ${required}%`
+}
 
 function SummaryCard({
   icon: Icon,
@@ -42,98 +80,166 @@ function SummaryCard({
   )
 }
 
-function SubjectCard({ subject, stats }: { subject: Subject; stats: Stats }) {
+function SubjectCard({ subject }: { subject: SubjectAttendanceAnalytics }) {
+  const hasRecords = subject.totalConducted > 0
+  const tone = toneForPercentage(subject.currentPercentage, subject.requiredPercentage, subject.safeTarget, hasRecords)
+  const badgeLabel = toneLabelFor(tone, subject.requiredPercentage, subject.safeTarget, hasRecords)
+  const reqNeeded = subject.classesToAttendForRequired
+  const safeNeeded = subject.classesToAttendForSafeTarget
+
   return (
-    <Card as="article" className={cx('flex flex-col p-5', stats.tone === 'low' && 'border-dashed border-fg-4')}>
+    <Card as="article" className={cx('flex flex-col p-5', tone === 'low' && 'border-dashed border-fg-4')}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[11px] font-medium tracking-wider text-fg-3">{subject.code}</div>
-          <h3 className="mt-0.5 text-[15px] leading-snug font-semibold text-fg">{subject.name}</h3>
-          <div className="mt-1 flex items-center gap-1.5 text-xs text-fg-3">
-            <UserRound className="size-3.5" /> {subject.faculty}
-          </div>
+          <div className="text-[11px] font-medium tracking-wider text-fg-3 uppercase">Subject</div>
+          <h3 className="mt-0.5 text-[15px] leading-snug font-semibold text-fg">{subject.subjectName}</h3>
         </div>
+        <Pill variant={subject.safeBunks > 0 ? 'outline' : 'dashed'}>
+          {subject.safeBunks} safe {subject.safeBunks === 1 ? 'bunk' : 'bunks'}
+        </Pill>
       </div>
 
       <div className="mt-5 flex items-center gap-5">
-        <ProgressRing value={stats.pct} tone={stats.tone} size={116} label="attendance" />
+        <ProgressRing
+          value={hasRecords ? subject.currentPercentage : 0}
+          tone={tone}
+          size={116}
+          target={subject.requiredPercentage}
+          label={hasRecords ? 'attendance' : 'no data'}
+        />
         <div className="min-w-0 space-y-2">
-          <ToneBadge tone={stats.tone} />
+          <ToneBadge tone={tone} label={badgeLabel} />
           <p className="text-xs leading-relaxed text-fg-2">
-            {stats.required > 0 ? (
+            {!hasRecords ? (
+              <>No attendance records have been marked for this subject yet.</>
+            ) : reqNeeded !== null && reqNeeded > 0 ? (
               <>
-                Attend the next <strong className="font-semibold text-fg">{stats.required}</strong> classes in a row to
-                reach 75%.
+                Attend the next <strong className="font-semibold text-fg">{reqNeeded}</strong> consecutive{' '}
+                {reqNeeded === 1 ? 'class' : 'classes'} to reach the required {subject.requiredPercentage}%.
               </>
-            ) : stats.canMiss > 0 ? (
+            ) : subject.safeBunks > 0 ? (
               <>
-                You can miss <strong className="font-semibold text-fg">{stats.canMiss}</strong> more{' '}
-                {stats.canMiss === 1 ? 'class' : 'classes'} and stay at 75% or above.
+                You can miss up to <strong className="font-semibold text-fg">{subject.safeBunks}</strong> future{' '}
+                {subject.safeBunks === 1 ? 'class' : 'classes'} and still finish at or above your{' '}
+                {subject.safeTarget}% safe target, assuming all other remaining classes are attended.
               </>
             ) : (
-              <>Exactly at the limit. Missing the next class drops you below 75%.</>
+              <>No safe bunks left against the {subject.safeTarget}% safe target.</>
             )}
           </p>
         </div>
       </div>
 
       <div className="mt-5 grid grid-cols-2 gap-2">
-        <Stat label="Conducted" value={stats.conducted} />
-        <Stat label="Attended" value={stats.attended} />
-        <Stat label="Absent" value={stats.missed} />
-        <Stat label="Remaining" value={stats.remaining} hint={`of ${stats.planned} planned`} />
+        <Stat label="Conducted" value={subject.totalConducted} />
+        <Stat label="Attended" value={subject.attended} />
+        <Stat label="Absent" value={subject.absent} />
+        <Stat label="Remaining" value={subject.remainingClasses} hint="scheduled ahead" />
       </div>
 
       <div className="mt-4 divide-y divide-line-2 rounded-lg border border-line-2">
         <div className="flex items-center justify-between px-3 py-2.5 text-xs">
-          <span className="text-fg-3">Consecutive classes needed for 75%</span>
-          <span className="font-semibold text-fg tabular">{stats.required}</span>
+          <span className="text-fg-3">Needed for required ({subject.requiredPercentage}%)</span>
+          <span className="font-semibold text-fg tabular">
+            {reqNeeded === null ? 'Unreachable' : reqNeeded}
+          </span>
         </div>
         <div className="flex items-center justify-between px-3 py-2.5 text-xs">
-          <span className="text-fg-3">Classes you can still miss</span>
-          <span className="font-semibold text-fg tabular">{stats.canMiss}</span>
+          <span className="text-fg-3">Needed for safe target ({subject.safeTarget}%)</span>
+          <span className="font-semibold text-fg tabular">
+            {safeNeeded === null ? 'Unreachable' : safeNeeded}
+          </span>
+        </div>
+        <div className="flex items-center justify-between px-3 py-2.5 text-xs">
+          <span className="text-fg-3">Max safe future absences</span>
+          <span className="font-semibold text-fg tabular">{subject.safeBunks}</span>
         </div>
       </div>
-      {!stats.reachable && (
+
+      {hasRecords && !subject.canReachRequiredTarget && (
         <p className="mt-3 flex items-start gap-2 text-xs text-fg">
           <TriangleAlert className="mt-px size-3.5 shrink-0" />
-          Only {stats.remaining} classes remain this semester, so 75% cannot be reached. Speak to your faculty advisor.
+          Only {subject.remainingClasses} classes remain this semester, so the required {subject.requiredPercentage}%
+          cannot be reached. Speak to your faculty advisor.
+        </p>
+      )}
+      {hasRecords && subject.canReachRequiredTarget && !subject.canReachSafeTarget && (
+        <p className="mt-3 flex items-start gap-2 text-xs text-fg-2">
+          <TriangleAlert className="mt-px size-3.5 shrink-0 text-fg-3" />
+          Required {subject.requiredPercentage}% is still reachable, but the {subject.safeTarget}% safe target is out
+          of reach with {subject.remainingClasses} classes remaining.
         </p>
       )}
     </Card>
   )
 }
 
-function LegendCard() {
+function LegendCard({ settings }: { settings: AttendanceSettings }) {
   const rows = [
-    { tone: 'good' as const, title: '80% and above', text: 'Comfortably above the requirement.' },
-    { tone: 'near' as const, title: '75% – 79.9%', text: 'At or just above the limit. Few absences left.' },
-    { tone: 'low' as const, title: 'Below 75%', text: 'Shortfall. Marked with a warning icon.' },
+    {
+      tone: 'good' as const,
+      title: `${settings.safeTarget}% and above`,
+      label: `Safe (≥ ${settings.safeTarget}%)`,
+      text: `Comfortably above the ${settings.requiredPercentage}% requirement (+${settings.safetyMargin}% margin).`,
+    },
+    {
+      tone: 'near' as const,
+      title: `${settings.requiredPercentage}% – ${(settings.safeTarget - 0.1).toFixed(1)}%`,
+      label: `Between ${settings.requiredPercentage}% & ${settings.safeTarget}%`,
+      text: 'Meeting the minimum requirement, but below your safe target.',
+    },
+    {
+      tone: 'low' as const,
+      title: `Below ${settings.requiredPercentage}%`,
+      label: `Below ${settings.requiredPercentage}%`,
+      text: 'Shortfall against the required percentage. Marked with a warning icon.',
+    },
   ]
   return (
     <Card className="flex flex-col bg-card-2 p-5">
       <h3 className="text-[15px] font-semibold text-fg">Reading the indicators</h3>
       <p className="mt-1 text-xs text-fg-3">
-        The ring fills with your attendance. The white tick on each ring marks the 75% requirement.
+        The ring fills with your attendance. The white tick marks your required {settings.requiredPercentage}%
+        threshold. Safe bunks are calculated by the backend against your {settings.safeTarget}% safe target and
+        remaining scheduled classes.
       </p>
       <ul className="mt-5 space-y-4">
         {rows.map((r) => (
           <li key={r.tone} className="flex items-center gap-4">
-            <ProgressRing value={r.tone === 'good' ? 88 : r.tone === 'near' ? 77 : 64} tone={r.tone} size={56} stroke={5} />
+            <ProgressRing
+              value={r.tone === 'good' ? Math.min(100, settings.safeTarget + 5) : r.tone === 'near' ? settings.requiredPercentage + 1 : Math.max(0, settings.requiredPercentage - 10)}
+              tone={r.tone}
+              target={settings.requiredPercentage}
+              size={56}
+              stroke={5}
+            />
             <div>
-              <div className="flex items-center gap-2 text-[13px] font-medium text-fg">
-                {r.title} <ToneBadge tone={r.tone} />
+              <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-fg">
+                {r.title} <ToneBadge tone={r.tone} label={r.label} />
               </div>
               <div className="mt-0.5 text-xs text-fg-3">{r.text}</div>
             </div>
           </li>
         ))}
       </ul>
+      <p className="mt-auto border-t border-line-2 pt-4 text-[11px] leading-relaxed text-fg-4">
+        Safe bunk counts are not guaranteed if you miss additional classes beyond the calculated limit.
+      </p>
     </Card>
   )
 }
 
-function Stepper({ label, value, onChange, max }: { label: string; value: number; onChange: (v: number) => void; max: number }) {
+function Stepper({
+  label,
+  value,
+  onChange,
+  max,
+}: {
+  label: string
+  value: number
+  onChange: (v: number) => void
+  max: number
+}) {
   const set = (v: number) => onChange(Math.max(0, Math.min(max, v)))
   return (
     <div className="rounded-lg border border-line-2 bg-card-2 p-3">
@@ -168,26 +274,34 @@ function Stepper({ label, value, onChange, max }: { label: string; value: number
   )
 }
 
-function FutureCalculator({ overall, subjects }: { overall: Stats; subjects: { subject: Subject; stats: Stats }[] }) {
-  const [key, setKey] = useState<string>('overall')
+function SafeBunkPlanner({
+  overall,
+  subjects,
+  settings,
+}: {
+  overall: OverallSummary
+  subjects: SubjectAttendanceAnalytics[]
+  settings: AttendanceSettings
+}) {
+  const [selectedId, setSelectedId] = useState<string>('overall')
   const [attend, setAttend] = useState(0)
   const [miss, setMiss] = useState(0)
-  const sel = key === 'overall' ? { name: 'All subjects', stats: overall } : (() => {
-    const s = subjects.find((x) => x.subject.code === key)!
-    return { name: s.subject.name, stats: s.stats }
-  })()
-  const { attended: A, conducted: C, remaining } = sel.stats
-  const max = Math.max(remaining, 1)
-  const projA = A + attend
-  const projC = C + attend + miss
-  const projected = percent(projA, projC)
-  const projRequired = requiredToReach(projA, projC)
-  const projCanMiss = maxMissable(projA, projC)
-  const required = requiredToReach(A, C)
-  const canMiss = maxMissable(A, C)
 
-  const choose = (k: string) => {
-    setKey(k)
+  const selectedSubject = selectedId === 'overall' ? null : subjects.find((s) => s.subjectId === selectedId) ?? null
+  const label = selectedSubject ? selectedSubject.subjectName : 'All subjects'
+  const currentA = selectedSubject ? selectedSubject.attended : overall.attended
+  const currentC = selectedSubject ? selectedSubject.totalConducted : overall.conducted
+  const currentPct = selectedSubject ? selectedSubject.currentPercentage : overall.pct
+  const remaining = selectedSubject ? selectedSubject.remainingClasses : overall.remaining
+  const max = Math.max(remaining, 1)
+
+  const projA = currentA + attend
+  const projC = currentC + attend + miss
+  const projected = projC > 0 ? (projA / projC) * 100 : 0
+  const projectedTone = toneForPercentage(projected, settings.requiredPercentage, settings.safeTarget, projC > 0)
+
+  const choose = (id: string) => {
+    setSelectedId(id)
     setAttend(0)
     setMiss(0)
   }
@@ -195,15 +309,15 @@ function FutureCalculator({ overall, subjects }: { overall: Stats; subjects: { s
   return (
     <Card className="p-5 sm:p-6">
       <CardHeader
-        icon={<Target className="size-[18px]" />}
-        title="Future Attendance Calculator"
-        subtitle="See how upcoming classes change your percentage. Choose a subject or view all subjects together."
+        icon={<ShieldCheck className="size-[18px]" />}
+        title="Safe Bunk Planner & What-If Simulator"
+        subtitle="Backend analytics are used for required classes and maximum safe future absences. Use the sliders to preview how attending or missing upcoming classes affects your percentage."
         action={
-          <Select value={key} onChange={(e) => choose(e.target.value)} className="w-56 shrink-0" aria-label="Subject">
+          <Select value={selectedId} onChange={(e) => choose(e.target.value)} className="w-60 shrink-0" aria-label="Subject">
             <option value="overall">All subjects (overall)</option>
-            {SUBJECTS.map((s) => (
-              <option key={s.code} value={s.code}>
-                {s.short} · {s.name}
+            {subjects.map((s) => (
+              <option key={s.subjectId} value={s.subjectId}>
+                {s.subjectName}
               </option>
             ))}
           </Select>
@@ -211,34 +325,46 @@ function FutureCalculator({ overall, subjects }: { overall: Stats; subjects: { s
       />
 
       <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          { label: 'Current attendance', value: fmtPct(sel.stats.pct), hint: `${A} of ${C} classes attended` },
-          { label: 'Required attendance', value: '75%', hint: 'Institute minimum per subject' },
-          {
-            label: 'Can still miss',
-            value: canMiss,
-            hint: canMiss > 0 ? 'classes without dropping below 75%' : 'No absences left',
-          },
-          {
-            label: 'Consecutive classes needed',
-            value: required,
-            hint: required > 0 ? 'to get back to 75%' : 'Already at or above 75%',
-          },
-        ].map((m, i) => (
-          <div key={m.label} className={cx('rounded-xl border p-4', i === 0 ? 'border-fg bg-raised' : 'border-line bg-card-2')}>
-            <div className="text-xs font-medium text-fg-2">{m.label}</div>
-            <div className="mt-2 text-3xl font-semibold tracking-tight text-fg tabular">{m.value}</div>
-            <div className="mt-1 text-xs text-fg-3">{m.hint}</div>
+        <div className="rounded-xl border border-fg bg-raised p-4">
+          <div className="text-xs font-medium text-fg-2">Current attendance</div>
+          <div className="mt-2 text-3xl font-semibold tracking-tight text-fg tabular">
+            {currentC > 0 ? fmtPct(currentPct) : '—'}
           </div>
-        ))}
+          <div className="mt-1 text-xs text-fg-3">
+            {currentA} of {currentC} classes attended
+          </div>
+        </div>
+        <div className="rounded-xl border border-line bg-card-2 p-4">
+          <div className="text-xs font-medium text-fg-2">Required attendance</div>
+          <div className="mt-2 text-3xl font-semibold tracking-tight text-fg tabular">{settings.requiredPercentage}%</div>
+          <div className="mt-1 text-xs text-fg-3">Configured minimum threshold</div>
+        </div>
+        <div className="rounded-xl border border-line bg-card-2 p-4">
+          <div className="text-xs font-medium text-fg-2">Safe target</div>
+          <div className="mt-2 text-3xl font-semibold tracking-tight text-fg tabular">{settings.safeTarget}%</div>
+          <div className="mt-1 text-xs text-fg-3">
+            {settings.requiredPercentage}% + {settings.safetyMargin}% safety margin
+          </div>
+        </div>
+        <div className="rounded-xl border border-line bg-card-2 p-4">
+          <div className="text-xs font-medium text-fg-2">Max safe future absences</div>
+          <div className="mt-2 text-3xl font-semibold tracking-tight text-fg tabular">
+            {selectedSubject ? selectedSubject.safeBunks : 'Per subject'}
+          </div>
+          <div className="mt-1 text-xs text-fg-3">
+            {selectedSubject
+              ? `From backend analytics (${selectedSubject.remainingClasses} remaining)`
+              : 'Select a subject to view backend safe bunks'}
+          </div>
+        </div>
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <div>
           <h3 className="text-sm font-semibold text-fg">What if…</h3>
           <p className="mt-0.5 text-xs text-fg-3">
-            Plan the next classes for {sel.name.toLowerCase() === 'all subjects' ? 'all subjects' : sel.name}. Up to{' '}
-            {remaining} classes remain this semester.
+            Simulate upcoming classes for {label.toLowerCase() === 'all subjects' ? 'all subjects' : label}. Up to{' '}
+            {remaining} scheduled classes remain before {fmtMedium(new Date(settings.semesterEndDate))}.
           </p>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <Stepper label="I attend the next" value={attend} onChange={setAttend} max={max} />
@@ -249,30 +375,39 @@ function FutureCalculator({ overall, subjects }: { overall: Stats; subjects: { s
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <span className="text-xs font-medium text-fg-2">Projected attendance</span>
               <span className="flex items-center gap-2">
-                {toneOf(projected) === 'low' && <TriangleAlert className="size-4 text-fg" />}
-                <span className="text-2xl font-semibold text-fg tabular">{fmtPct(projected)}</span>
+                {projectedTone === 'low' && <TriangleAlert className="size-4 text-fg" />}
+                <span className="text-2xl font-semibold text-fg tabular">{projC > 0 ? fmtPct(projected) : '—'}</span>
               </span>
             </div>
             <div className="relative mt-4 h-2.5 rounded-full bg-track">
               <div
                 className={cx(
                   'h-full rounded-full transition-all',
-                  toneOf(projected) === 'good' ? 'bg-tone-good' : toneOf(projected) === 'near' ? 'bg-tone-near' : 'bg-tone-low',
+                  projectedTone === 'good' ? 'bg-tone-good' : projectedTone === 'near' ? 'bg-tone-near' : 'bg-tone-low',
                 )}
-                style={{ width: `${projected}%` }}
+                style={{ width: `${Math.min(100, Math.max(0, projected))}%` }}
               />
-              <span className="absolute -top-1.5 h-5.5 w-0.5 rounded bg-fg" style={{ left: '75%' }} />
+              <span
+                className="absolute -top-1.5 h-5.5 w-0.5 rounded bg-fg"
+                style={{ left: `${settings.requiredPercentage}%` }}
+                title={`Required ${settings.requiredPercentage}%`}
+              />
+              <span
+                className="absolute -top-1.5 h-5.5 w-0.5 rounded border border-dashed border-fg-3"
+                style={{ left: `${settings.safeTarget}%` }}
+                title={`Safe target ${settings.safeTarget}%`}
+              />
               <span
                 className="absolute -top-1 size-4.5 -translate-x-1/2 rounded-full border-2 border-fg bg-ink"
-                style={{ left: `${sel.stats.pct}%` }}
+                style={{ left: `${Math.min(100, Math.max(0, currentPct))}%` }}
                 title="Current"
               />
             </div>
             <div className="relative mt-2 h-4 text-[11px] text-fg-3">
-              <span className="absolute -translate-x-1/2" style={{ left: '75%' }}>
-                75%
-              </span>
               <span className="absolute left-0">0%</span>
+              <span className="absolute -translate-x-1/2" style={{ left: `${settings.requiredPercentage}%` }}>
+                {settings.requiredPercentage}%
+              </span>
               <span className="absolute right-0">100%</span>
             </div>
             <div className="mt-3 grid grid-cols-3 gap-2 text-center">
@@ -283,17 +418,17 @@ function FutureCalculator({ overall, subjects }: { overall: Stats; subjects: { s
                 <div className="text-[11px] text-fg-3">attended / total</div>
               </div>
               <div className="rounded-lg border border-line-2 bg-card p-2">
-                <div className="text-sm font-semibold text-fg tabular">{projCanMiss}</div>
-                <div className="text-[11px] text-fg-3">can miss after</div>
+                <div className="text-sm font-semibold text-fg tabular">{settings.requiredPercentage}%</div>
+                <div className="text-[11px] text-fg-3">required</div>
               </div>
               <div className="rounded-lg border border-line-2 bg-card p-2">
-                <div className="text-sm font-semibold text-fg tabular">{projRequired}</div>
-                <div className="text-[11px] text-fg-3">needed after</div>
+                <div className="text-sm font-semibold text-fg tabular">{settings.safeTarget}%</div>
+                <div className="text-[11px] text-fg-3">safe target</div>
               </div>
             </div>
             {attend + miss > remaining && (
               <p className="mt-3 text-xs text-fg-2">
-                Note: {attend + miss} classes is more than the {remaining} remaining this semester.
+                Note: {attend + miss} classes exceeds the {remaining} remaining scheduled classes.
               </p>
             )}
           </div>
@@ -301,39 +436,34 @@ function FutureCalculator({ overall, subjects }: { overall: Stats; subjects: { s
 
         <div className="rounded-xl border border-line-2 bg-sunken p-5">
           <div className="flex items-center gap-2">
-            <Sigma className="size-4 text-fg" />
-            <h3 className="text-sm font-semibold text-fg">How it is calculated</h3>
+            <Target className="size-4 text-fg" />
+            <h3 className="text-sm font-semibold text-fg">Configured Targets & Notes</h3>
           </div>
-          <p className="mt-1 text-xs text-fg-3">
-            A = classes attended ({A}), C = classes conducted ({C}). Cancelled classes are not counted.
-          </p>
-          <dl className="mt-4 space-y-4 text-xs">
-            <Formula
-              title="Attendance percentage"
-              formula="A ÷ C × 100"
-              work={`${A} ÷ ${C} × 100 = ${fmtPct(sel.stats.pct, 2)}`}
-            />
-            <Formula
-              title="Consecutive classes needed for 75%"
-              formula="(A + x) ÷ (C + x) ≥ 0.75  →  x = 3C − 4A"
-              work={
-                required > 0
-                  ? `3 × ${C} − 4 × ${A} = ${required}  →  ${A + required} ÷ ${C + required} = ${fmtPct(percent(A + required, C + required), 2)}`
-                  : `3 × ${C} − 4 × ${A} = ${3 * C - 4 * A} ≤ 0, so no extra classes are needed`
-              }
-            />
-            <Formula
-              title="Classes you can miss"
-              formula="A ÷ (C + y) ≥ 0.75  →  y = ⌊(4A − 3C) ÷ 3⌋"
-              work={
-                4 * A - 3 * C > 0
-                  ? `⌊(4 × ${A} − 3 × ${C}) ÷ 3⌋ = ⌊${4 * A - 3 * C} ÷ 3⌋ = ${canMiss}  →  ${A} ÷ ${C + canMiss} = ${fmtPct(percent(A, C + canMiss), 2)}`
-                  : `4 × ${A} − 3 × ${C} = ${4 * A - 3 * C} ≤ 0, so no classes can be missed`
-              }
-            />
+          <dl className="mt-4 divide-y divide-line-2 text-xs">
+            <div className="flex items-center justify-between py-2.5">
+              <dt className="text-fg-3">Required percentage</dt>
+              <dd className="font-semibold text-fg tabular">{settings.requiredPercentage}%</dd>
+            </div>
+            <div className="flex items-center justify-between py-2.5">
+              <dt className="text-fg-3">Safety margin</dt>
+              <dd className="font-semibold text-fg tabular">+{settings.safetyMargin}%</dd>
+            </div>
+            <div className="flex items-center justify-between py-2.5">
+              <dt className="text-fg-3">Safe target percentage</dt>
+              <dd className="font-semibold text-fg tabular">{settings.safeTarget}%</dd>
+            </div>
+            <div className="flex items-center justify-between py-2.5">
+              <dt className="text-fg-3">Semester end date</dt>
+              <dd className="font-semibold text-fg tabular">{fmtMedium(new Date(settings.semesterEndDate))}</dd>
+            </div>
           </dl>
-          <p className="mt-5 border-t border-line-2 pt-3 text-[11px] leading-relaxed text-fg-4">
-            Figures are based on attendance recorded in this app. The Academic Office record is final.
+          <p className="mt-4 border-t border-line-2 pt-3 text-[11px] leading-relaxed text-fg-3">
+            <strong className="text-fg">How overall attendance is computed:</strong> Total attended classes ÷ Total
+            conducted classes × 100 across all subjects. It is not a simple average of subject percentages.
+          </p>
+          <p className="mt-2 text-[11px] leading-relaxed text-fg-4">
+            Safe bunks assume you attend all remaining scheduled classes after the absences counted by the backend.
+            Missing extra classes beyond the calculated limit will reduce your final percentage below your safe target.
           </p>
         </div>
       </div>
@@ -341,73 +471,294 @@ function FutureCalculator({ overall, subjects }: { overall: Stats; subjects: { s
   )
 }
 
-function Formula({ title, formula, work }: { title: string; formula: string; work: string }) {
+function MissingSettingsForm({ onSaved }: { onSaved: () => void }) {
+  const [requiredPercentage, setRequiredPercentage] = useState('75')
+  const [safetyMargin, setSafetyMargin] = useState('5')
+  const [semesterEndDate, setSemesterEndDate] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    const required = Number(requiredPercentage)
+    const margin = Number(safetyMargin)
+    if (!Number.isFinite(required) || required < 1 || required > 100) {
+      setError('Required percentage must be between 1 and 100.')
+      return
+    }
+    if (!Number.isFinite(margin) || margin < 0 || required + margin > 100) {
+      setError('Safety margin must be 0 or higher, and required + margin cannot exceed 100%.')
+      return
+    }
+    if (!semesterEndDate) {
+      setError('Please choose your semester end date.')
+      return
+    }
+    setSaving(true)
+    try {
+      await saveAttendanceSettings({
+        requiredPercentage: required,
+        safetyMargin: margin,
+        semesterEndDate,
+      })
+      onSaved()
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to save attendance settings.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
-    <div>
-      <dt className="font-medium text-fg">{title}</dt>
-      <dd className="mt-1.5 rounded-md border border-line-2 bg-card px-3 py-2 font-mono text-[11px] text-fg-2">{formula}</dd>
-      <dd className="mt-1 px-1 font-mono text-[11px] text-fg-3">{work}</dd>
-    </div>
+    <Card className="mx-auto max-w-xl p-6">
+      <div className="flex items-start gap-3">
+        <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-card-2">
+          <Settings className="size-5 text-fg" />
+        </span>
+        <div>
+          <h2 className="text-base font-semibold text-fg">Configure Attendance Settings</h2>
+          <p className="mt-1 text-xs leading-relaxed text-fg-3">
+            Your backend analytics require your target attendance percentage, safety margin, and semester end date.
+          </p>
+        </div>
+      </div>
+
+      <form onSubmit={submit} className="mt-6 space-y-4">
+        {error && (
+          <div role="alert" className="flex gap-2 rounded-lg border border-fg-4 bg-card-2 p-3 text-xs text-fg">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <Label htmlFor="set-req">Required percentage (%)</Label>
+            <Input
+              id="set-req"
+              type="number"
+              min={1}
+              max={100}
+              value={requiredPercentage}
+              onChange={(e) => setRequiredPercentage(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label htmlFor="set-margin">Safety margin (%)</Label>
+            <Input
+              id="set-margin"
+              type="number"
+              min={0}
+              max={99}
+              value={safetyMargin}
+              onChange={(e) => setSafetyMargin(e.target.value)}
+            />
+          </div>
+        </div>
+        <div>
+          <Label htmlFor="set-end">Semester end date</Label>
+          <Input
+            id="set-end"
+            type="date"
+            value={semesterEndDate}
+            onChange={(e) => setSemesterEndDate(e.target.value)}
+          />
+        </div>
+        <Button type="submit" variant="primary" disabled={saving}>
+          {saving ? (
+            <>
+              <LoaderCircle className="size-4 animate-spin" /> Saving…
+            </>
+          ) : (
+            'Save Settings & Load Analytics'
+          )}
+        </Button>
+      </form>
+    </Card>
   )
 }
 
-export function AttendanceCalculator({ records }: { records: AttendanceRecord[] }) {
-  const overall = useMemo(() => overallStats(records), [records])
-  const subjects = useMemo(() => subjectStats(records), [records])
-  const below = subjects.filter((s) => s.stats.tone === 'low')
+export function AttendanceCalculator({
+  user,
+  analytics,
+  loading,
+  error,
+  settingsMissing,
+  onRetry,
+}: {
+  user: AuthUser
+  analytics: AttendanceAnalyticsResponse | null
+  loading: boolean
+  error: string | null
+  settingsMissing: boolean
+  onRetry: () => void
+}) {
+  const subjects = analytics?.data ?? []
+  const settings = analytics?.settings ?? null
+
+  const overall = useMemo(
+    () => (analytics ? computeOverallSummary(analytics.data, analytics.settings) : null),
+    [analytics],
+  )
+
+  const below = useMemo(
+    () => subjects.filter((s) => s.totalConducted > 0 && s.currentPercentage < s.requiredPercentage),
+    [subjects],
+  )
+
+  if (loading && !analytics) {
+    return (
+      <div className="mx-auto max-w-[1600px] space-y-6">
+        <PageHeader title="Attendance Calculator" subtitle={`${user.name} · loading analytics from server…`} />
+        <Card className="flex items-center justify-center gap-3 p-16 text-sm text-fg-2">
+          <LoaderCircle className="size-5 animate-spin text-fg" />
+          Loading your attendance analytics…
+        </Card>
+      </div>
+    )
+  }
+
+  if (settingsMissing) {
+    return (
+      <div className="mx-auto max-w-[1600px] space-y-6">
+        <PageHeader
+          title="Attendance Calculator"
+          subtitle="Set your attendance targets to enable backend analytics."
+        />
+        <MissingSettingsForm onSaved={onRetry} />
+      </div>
+    )
+  }
+
+  if (error || !analytics || !settings || !overall) {
+    return (
+      <div className="mx-auto max-w-[1600px] space-y-6">
+        <PageHeader title="Attendance Calculator" subtitle="Unable to load attendance analytics." />
+        <Card className="flex flex-col items-center gap-4 p-12 text-center">
+          <TriangleAlert className="size-8 text-fg" />
+          <div>
+            <h2 className="text-base font-semibold text-fg">Could not load attendance analytics</h2>
+            <p className="mt-1 text-sm text-fg-3">{error || 'Please try again.'}</p>
+          </div>
+          <Button onClick={onRetry}>
+            <RefreshCw className="size-4" /> Retry
+          </Button>
+        </Card>
+      </div>
+    )
+  }
+
+  const overallHasRecords = overall.conducted > 0
+  const overallTone = toneForPercentage(
+    overall.pct,
+    settings.requiredPercentage,
+    settings.safeTarget,
+    overallHasRecords,
+  )
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-8">
       <PageHeader
         title="Attendance Calculator"
-        subtitle={`${STUDENT.programme} · ${STUDENT.semester} · includes classes marked today`}
+        subtitle={`${user.name} · ${user.email} · semester ends ${fmtMedium(new Date(settings.semesterEndDate))}`}
         action={
-          <Pill variant="strong" className="px-3 py-1 text-xs">
-            <Target className="size-3.5" /> Minimum required: {TARGET * 100}%
-          </Pill>
+          <div className="flex flex-wrap items-center gap-2">
+            <Pill variant="strong" className="px-3 py-1 text-xs">
+              <Target className="size-3.5" /> Required: {settings.requiredPercentage}%
+            </Pill>
+            <Pill variant="outline" className="px-3 py-1 text-xs">
+              <ShieldCheck className="size-3.5" /> Safe target: {settings.safeTarget}%
+            </Pill>
+            <Button size="sm" onClick={onRetry} disabled={loading}>
+              <RefreshCw className={cx('size-3.5', loading && 'animate-spin')} /> Refresh
+            </Button>
+          </div>
         }
       />
 
       <section className="grid gap-4 md:grid-cols-3 xl:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))]">
         <Card className="flex flex-col gap-6 p-6 sm:flex-row sm:items-center md:col-span-3 xl:col-span-1">
-          <ProgressRing value={overall.pct} tone={overall.tone} size={168} stroke={12} label="overall" />
+          <ProgressRing
+            value={overallHasRecords ? overall.pct : 0}
+            tone={overallTone}
+            size={168}
+            stroke={12}
+            target={settings.requiredPercentage}
+            label={overallHasRecords ? 'overall' : 'no data'}
+          />
           <div className="space-y-3">
             <div className="text-[11px] font-medium tracking-[0.18em] text-fg-3 uppercase">Overall attendance</div>
-            <div className="text-5xl font-semibold tracking-tight text-fg tabular">{fmtPct(overall.pct)}</div>
-            <ToneBadge tone={overall.tone} />
+            <div className="text-5xl font-semibold tracking-tight text-fg tabular">
+              {overallHasRecords ? fmtPct(overall.pct) : '—'}
+            </div>
+            <ToneBadge
+              tone={overallTone}
+              label={toneLabelFor(overallTone, settings.requiredPercentage, settings.safeTarget, overallHasRecords)}
+            />
             <p className="text-xs leading-relaxed text-fg-2">
-              {below.length > 0 ? (
+              {!overallHasRecords ? (
+                <>No classes have been recorded yet. Mark attendance to see live analytics.</>
+              ) : below.length > 0 ? (
                 <>
-                  Below 75% in <strong className="font-semibold text-fg">{below.map((b) => b.subject.short).join(', ')}</strong>.
+                  Below {settings.requiredPercentage}% in{' '}
+                  <strong className="font-semibold text-fg">{below.map((b) => b.subjectName).join(', ')}</strong>.
                   Attendance is checked per subject.
                 </>
               ) : (
-                <>All subjects are at or above 75%.</>
+                <>All recorded subjects are at or above {settings.requiredPercentage}%.</>
               )}
             </p>
           </div>
         </Card>
-        <SummaryCard icon={BookOpen} label="Classes conducted" value={overall.conducted} hint={`${overall.cancelled} cancelled classes excluded`} />
-        <SummaryCard icon={CircleCheck} label="Classes attended" value={overall.attended} hint={`${fmtPct(overall.pct)} of conducted classes`} />
-        <SummaryCard icon={CircleX} label="Classes missed" value={overall.missed} hint={`${fmtPct(100 - overall.pct)} of conducted classes`} />
+        <SummaryCard
+          icon={BookOpen}
+          label="Classes conducted"
+          value={overall.conducted}
+          hint={`${overall.remaining} remaining scheduled`}
+        />
+        <SummaryCard
+          icon={CircleCheck}
+          label="Classes attended"
+          value={overall.attended}
+          hint={overallHasRecords ? `${fmtPct(overall.pct)} of conducted classes` : 'No conducted classes yet'}
+        />
+        <SummaryCard
+          icon={CircleX}
+          label="Classes absent"
+          value={overall.absent}
+          hint={overallHasRecords ? `${fmtPct(100 - overall.pct)} of conducted classes` : 'No absences recorded'}
+        />
       </section>
 
       <section>
         <div className="mb-4 flex items-end justify-between">
           <div>
             <h2 className="text-lg font-semibold tracking-tight text-fg">Subject-wise Attendance</h2>
-            <p className="text-[13px] text-fg-3">Each subject must individually meet the 75% requirement.</p>
+            <p className="text-[13px] text-fg-3">
+              Required minimum: {settings.requiredPercentage}% · Safe target: {settings.safeTarget}% (+
+              {settings.safetyMargin}% margin).
+            </p>
           </div>
         </div>
-        <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-          {subjects.map(({ subject, stats }) => (
-            <SubjectCard key={subject.code} subject={subject} stats={stats} />
-          ))}
-          <LegendCard />
-        </div>
+
+        {subjects.length === 0 ? (
+          <Card className="p-12 text-center">
+            <h3 className="text-sm font-semibold text-fg">No subjects found</h3>
+            <p className="mt-1 text-xs text-fg-3">
+              Add subjects and timetable entries to track subject-wise attendance analytics.
+            </p>
+          </Card>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+            {subjects.map((subject) => (
+              <SubjectCard key={subject.subjectId} subject={subject} />
+            ))}
+            <LegendCard settings={settings} />
+          </div>
+        )}
       </section>
 
-      <FutureCalculator overall={overall} subjects={subjects} />
+      {subjects.length > 0 && <SafeBunkPlanner overall={overall} subjects={subjects} settings={settings} />}
     </div>
   )
 }

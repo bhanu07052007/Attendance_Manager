@@ -1,22 +1,47 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowRight, Eye, EyeOff, IdCard, Info, Lock } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff, Info, LoaderCircle, Lock, Mail, TriangleAlert } from 'lucide-react'
 import { Button, Input, Label, Logo, cx } from '../components/ui'
+import { getApiErrorMessage } from '../services/api'
+import { loginStudent, saveSession } from '../services/authService'
+import type { AuthUser } from '../types/api'
 
-export function Login({ onSignIn }: { onSignIn: () => void }) {
-  const [roll, setRoll] = useState('')
+export function Login({
+  onSignIn,
+  sessionMessage,
+}: {
+  onSignIn: (user: AuthUser) => void
+  sessionMessage?: string | null
+}) {
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [show, setShow] = useState(false)
   const [remember, setRemember] = useState(true)
   const [forgot, setForgot] = useState(false)
-  const [errors, setErrors] = useState<{ roll?: string; password?: string }>({})
+  const [loading, setLoading] = useState(false)
+  const [authError, setAuthError] = useState<string | null>(null)
+  const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
+    setAuthError(null)
     const next: typeof errors = {}
-    if (!roll.trim()) next.roll = 'Enter your roll number'
+    const trimmedEmail = email.trim()
+    if (!trimmedEmail) next.email = 'Enter your college email'
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) next.email = 'Enter a valid email address'
     if (!password) next.password = 'Enter your password'
     setErrors(next)
-    if (Object.keys(next).length === 0) onSignIn()
+    if (Object.keys(next).length > 0) return
+
+    setLoading(true)
+    try {
+      const response = await loginStudent(trimmedEmail, password)
+      saveSession(response.token, response.user, remember)
+      onSignIn(response.user)
+    } catch (error) {
+      setAuthError(getApiErrorMessage(error, 'Unable to sign in. Please check your credentials.'))
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -74,18 +99,30 @@ export function Login({ onSignIn }: { onSignIn: () => void }) {
             <p className="mt-1.5 text-sm text-fg-3">Use your institute credentials to continue.</p>
 
             <form onSubmit={submit} className="mt-8 space-y-5" noValidate>
+              {(authError || sessionMessage) && (
+                <div
+                  role="alert"
+                  className="flex gap-2.5 rounded-lg border border-fg-4 bg-card-2 p-3 text-xs leading-relaxed text-fg"
+                >
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0 text-fg" />
+                  <span>{authError || sessionMessage}</span>
+                </div>
+              )}
+
               <div>
-                <Label htmlFor="roll">College Roll Number / Matrix Number</Label>
+                <Label htmlFor="email">College Email</Label>
                 <Input
-                  id="roll"
-                  placeholder="e.g. CS22B1045"
-                  autoComplete="username"
-                  icon={<IdCard className="size-4" />}
-                  value={roll}
-                  invalid={!!errors.roll}
-                  onChange={(e) => setRoll(e.target.value.toUpperCase())}
+                  id="email"
+                  type="email"
+                  placeholder="e.g. cs22b1045@iiitdm.ac.in"
+                  autoComplete="email"
+                  icon={<Mail className="size-4" />}
+                  value={email}
+                  invalid={!!errors.email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  disabled={loading}
                 />
-                {errors.roll && <p className="mt-1.5 text-xs text-fg-2">{errors.roll}</p>}
+                {errors.email && <p className="mt-1.5 text-xs text-fg-2">{errors.email}</p>}
               </div>
               <div>
                 <Label htmlFor="password">Password</Label>
@@ -98,6 +135,7 @@ export function Login({ onSignIn }: { onSignIn: () => void }) {
                   value={password}
                   invalid={!!errors.password}
                   onChange={(e) => setPassword(e.target.value)}
+                  disabled={loading}
                   trailing={
                     <button
                       type="button"
@@ -151,8 +189,16 @@ export function Login({ onSignIn }: { onSignIn: () => void }) {
                 </div>
               )}
 
-              <Button type="submit" variant="primary" size="lg" className="w-full">
-                Sign In <ArrowRight className="size-4" />
+              <Button type="submit" variant="primary" size="lg" className="w-full" disabled={loading}>
+                {loading ? (
+                  <>
+                    <LoaderCircle className="size-4 animate-spin" /> Signing In…
+                  </>
+                ) : (
+                  <>
+                    Sign In <ArrowRight className="size-4" />
+                  </>
+                )}
               </Button>
             </form>
 

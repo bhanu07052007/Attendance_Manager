@@ -236,6 +236,7 @@ export function ProgressRing({
   stroke = 9,
   label,
   showTarget = true,
+  target = 75,
 }: {
   value: number
   tone: Tone
@@ -243,13 +244,15 @@ export function ProgressRing({
   stroke?: number
   label?: ReactNode
   showTarget?: boolean
+  target?: number
 }) {
   const r = (size - stroke) / 2
   const c = 2 * Math.PI * r
   const v = Math.max(0, Math.min(100, value))
   const big = size >= 140
-  // Target marker at 75% of the circle (starting from 12 o'clock).
-  const a = 0.75 * 2 * Math.PI - Math.PI / 2
+  const clampedTarget = Math.max(0, Math.min(100, target))
+  // Target marker along the circle (starting from 12 o'clock).
+  const a = (clampedTarget / 100) * 2 * Math.PI - Math.PI / 2
   const inner = r - stroke / 2 - 2
   const outer = r + stroke / 2 + 2
   return (
@@ -281,7 +284,7 @@ export function ProgressRing({
         )}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        {tone === 'low' && <TriangleAlert className={cx('mb-0.5 text-fg', big ? 'size-5' : 'size-3.5')} aria-label="Below 75%" />}
+        {tone === 'low' && <TriangleAlert className={cx('mb-0.5 text-fg', big ? 'size-5' : 'size-3.5')} aria-label={`Below ${clampedTarget}%`} />}
         <span className={cx('font-semibold tracking-tight text-fg tabular', big ? 'text-4xl' : 'text-xl')}>
           {v.toFixed(1).replace(/\.0$/, '')}
           <span className={cx('font-medium text-fg-3', big ? 'text-xl' : 'text-sm')}>%</span>
@@ -292,7 +295,7 @@ export function ProgressRing({
   )
 }
 
-export function ToneBadge({ tone }: { tone: Tone }) {
+export function ToneBadge({ tone, label }: { tone: Tone; label?: string }) {
   return (
     <Pill variant={tone === 'good' ? 'strong' : tone === 'near' ? 'outline' : 'dashed'}>
       {tone === 'low' ? (
@@ -300,7 +303,7 @@ export function ToneBadge({ tone }: { tone: Tone }) {
       ) : (
         <span className={cx('size-1.5 rounded-full', tone === 'good' ? 'bg-tone-good' : 'bg-tone-near')} />
       )}
-      <span className={tone === 'low' ? 'text-fg' : undefined}>{TONE_LABEL[tone]}</span>
+      <span className={tone === 'low' ? 'text-fg' : undefined}>{label ?? TONE_LABEL[tone]}</span>
     </Pill>
   )
 }

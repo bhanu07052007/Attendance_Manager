@@ -5,6 +5,7 @@ import cors from "cors";
 
 import connectDB from "./db.js";
 
+// Import Routes
 import studentRoutes from "./routes/studentRoutes.js";
 import subjectRoutes from "./routes/subjectRoutes.js";
 import timetableRoutes from "./routes/timetableRoutes.js";
