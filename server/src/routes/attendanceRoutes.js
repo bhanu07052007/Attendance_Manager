@@ -2,25 +2,42 @@ import express from "express";
 
 import {
     markAttendance,
-    getAttendance,
-    updateAttendance,
-    deleteAttendance
+    getAttendance
 } from "../controllers/attendanceController.js";
+
+import {
+    saveAttendanceSettings,
+    getAttendanceSettings,
+    getAttendanceAnalytics
+} from "../controllers/attendanceAnalyticsController.js";
 
 import authMiddleware from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-// CREATE
+// Existing attendance APIs
 router.post("/", authMiddleware, markAttendance);
 
-// READ
 router.get("/", authMiddleware, getAttendance);
 
-// UPDATE
-router.put("/:id", authMiddleware, updateAttendance);
+// Attendance settings APIs
+router.post(
+    "/settings",
+    authMiddleware,
+    saveAttendanceSettings
+);
 
-// DELETE
-router.delete("/:id", authMiddleware, deleteAttendance);
+router.get(
+    "/settings",
+    authMiddleware,
+    getAttendanceSettings
+);
+
+// Attendance analytics API
+router.get(
+    "/analytics",
+    authMiddleware,
+    getAttendanceAnalytics
+);
 
 export default router;
