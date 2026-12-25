@@ -1,5 +1,29 @@
-export const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+import type { TimetableEntry, Weekday } from '../types/api'
+
+export const DAY_NAMES: Weekday[] = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 export const DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+export function normalizeDateKey(isoOrDate: string): string {
+  const match = isoOrDate.match(/^(\d{4}-\d{2}-\d{2})/)
+  if (match) return match[1]
+  const d = new Date(isoOrDate)
+  if (Number.isNaN(d.getTime())) return isoOrDate
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+}
+
+export function getSubjectFromTimetable(entry: TimetableEntry): { id: string; name: string; code: string } {
+  if (entry.subject && typeof entry.subject === 'object') {
+    return {
+      id: entry.subject._id,
+      name: entry.subject.name,
+      code: entry.subject.code,
+    }
+  }
+  if (typeof entry.subject === 'string') {
+    return { id: entry.subject, name: 'Unknown subject', code: '—' }
+  }
+  return { id: '', name: 'Deleted subject', code: '—' }
+}
 
 /** Monday = 0 … Sunday = 6 */
 export function dayIndex(d: Date) {

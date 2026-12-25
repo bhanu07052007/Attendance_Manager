@@ -4,7 +4,9 @@ import api, {
   clearStoredAuth,
   getStoredToken,
 } from './api'
-import type { AuthUser, LoginResponse } from '../types/api'
+import type { AuthUser, LoginResponse, RegisterResponse, VerifyOtpResponse } from '../types/api'
+
+export const IIITDM_EMAIL_REGEX = /^[^\s@]+@iiitdm\.ac\.in$/i
 
 export function isTokenExpired(token: string): boolean {
   try {
@@ -64,6 +66,30 @@ export async function loginStudent(email: string, password: string): Promise<Log
   })
   if (!data?.token || !data?.user) {
     throw new Error('Invalid login response from server.')
+  }
+  return data
+}
+
+export async function registerStudent(
+  name: string,
+  email: string,
+  password: string,
+): Promise<RegisterResponse> {
+  const { data } = await api.post<RegisterResponse>('/auth/register', {
+    name: name.trim(),
+    email: email.trim().toLowerCase(),
+    password,
+  })
+  return data
+}
+
+export async function verifyStudentOTP(email: string, otp: string): Promise<VerifyOtpResponse> {
+  const { data } = await api.post<VerifyOtpResponse>('/auth/verify-otp', {
+    email: email.trim().toLowerCase(),
+    otp: otp.trim(),
+  })
+  if (!data?.user) {
+    throw new Error('Invalid OTP verification response from server.')
   }
   return data
 }

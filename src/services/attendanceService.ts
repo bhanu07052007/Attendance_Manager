@@ -2,8 +2,10 @@ import api from './api'
 import type {
   AttendanceAnalyticsResponse,
   AttendanceListResponse,
+  AttendanceMutationResponse,
   AttendanceSettings,
   AttendanceSettingsResponse,
+  BackendAttendanceStatus,
   OverallSummary,
   SubjectAttendanceAnalytics,
 } from '../types/api'
@@ -39,6 +41,29 @@ export async function saveAttendanceSettings(payload: {
   semesterEndDate: string
 }): Promise<AttendanceSettingsResponse> {
   const { data } = await api.post<AttendanceSettingsResponse>('/attendance/settings', payload)
+  return data
+}
+
+export async function markAttendance(payload: {
+  subjectId: string
+  timetableId: string
+  date: string
+  status: BackendAttendanceStatus
+}): Promise<AttendanceMutationResponse> {
+  const { data } = await api.post<AttendanceMutationResponse>('/attendance/', payload)
+  return data
+}
+
+export async function updateAttendance(
+  id: string,
+  status: BackendAttendanceStatus,
+): Promise<AttendanceMutationResponse> {
+  const { data } = await api.put<AttendanceMutationResponse>(`/attendance/${id}`, { status })
+  return data
+}
+
+export async function deleteAttendance(id: string): Promise<AttendanceMutationResponse> {
+  const { data } = await api.delete<AttendanceMutationResponse>(`/attendance/${id}`)
   return data
 }
 

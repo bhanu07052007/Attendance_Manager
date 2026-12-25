@@ -2,7 +2,9 @@ import express from "express";
 
 import {
     markAttendance,
-    getAttendance
+    getAttendance,
+    updateAttendance,
+    deleteAttendance
 } from "../controllers/attendanceController.js";
 
 import {
@@ -19,6 +21,10 @@ const router = express.Router();
 router.post("/", authMiddleware, markAttendance);
 
 router.get("/", authMiddleware, getAttendance);
+
+router.put("/:id", authMiddleware, updateAttendance);
+
+router.delete("/:id", authMiddleware, deleteAttendance);
 
 // Attendance settings APIs
 router.post(

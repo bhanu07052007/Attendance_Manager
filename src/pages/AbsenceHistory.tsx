@@ -9,14 +9,15 @@ import {
   LoaderCircle,
   RefreshCw,
   RotateCcw,
+  Trash2,
   TriangleAlert,
   X,
 } from 'lucide-react'
 import { fmtPct } from '../lib/attendance'
-import { DAY_NAMES, fmtLong, fmtMedium, fromISO, monthKey, monthLabel } from '../lib/dates'
+import { DAY_NAMES, fmtLong, fmtMedium, fromISO, monthKey, monthLabel, normalizeDateKey } from '../lib/dates'
 import { getApiErrorMessage } from '../services/api'
-import { getAttendanceHistory } from '../services/attendanceService'
-import type { BackendAttendanceRecord } from '../types/api'
+import { deleteAttendance, getAttendanceHistory, updateAttendance } from '../services/attendanceService'
+import type { BackendAttendanceRecord, BackendAttendanceStatus } from '../types/api'
 import { Button, Card, IconButton, Input, Label, Modal, PageHeader, Pill, Segmented, Select, cx } from '../components/ui'
 
 type StatusFilter = 'all' | 'present' | 'absent'
@@ -35,31 +36,25 @@ interface HistoryRow {
   status: 'present' | 'absent'
 }
 
-function normalizeDateKey(isoOrDate: string): string {
-  const match = isoOrDate.match(/^(\d{4}-\d{2}-\d{2})/)
-  if (match) return match[1]
-  const d = new Date(isoOrDate)
-  if (Number.isNaN(d.getTime())) return isoOrDate
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
-}
-
 function mapRecord(record: BackendAttendanceRecord): HistoryRow {
   const date = normalizeDateKey(record.date)
   const parsedDate = fromISO(date)
   const jsDay = Number.isNaN(parsedDate.getTime()) ? -1 : (parsedDate.getDay() + 6) % 7
-  const dayLabel = record.timetable?.day || (jsDay >= 0 ? DAY_NAMES[jsDay] : '—')
+  const subjectObj = record.subject && typeof record.subject === 'object' ? record.subject : null
+  const timetableObj = record.timetable && typeof record.timetable === 'object' ? record.timetable : null
+  const dayLabel = timetableObj?.day || (jsDay >= 0 ? DAY_NAMES[jsDay] : '—')
   const normalizedStatus = record.status.toLowerCase() === 'absent' ? 'absent' : 'present'
 
   return {
     id: record._id,
     date,
     dayLabel,
-    subjectId: record.subject?._id ?? 'unknown',
-    subjectName: record.subject?.name ?? 'Unknown subject',
-    subjectCode: record.subject?.code ?? '—',
-    startTime: record.timetable?.startTime ?? '',
-    endTime: record.timetable?.endTime ?? '',
-    classroom: record.timetable?.classroom ?? '',
+    subjectId: subjectObj?._id ?? (typeof record.subject === 'string' ? record.subject : 'unknown'),
+    subjectName: subjectObj?.name ?? 'Unknown subject',
+    subjectCode: subjectObj?.code ?? '—',
+    startTime: timetableObj?.startTime ?? '',
+    endTime: timetableObj?.endTime ?? '',
+    classroom: timetableObj?.classroom ?? '',
     status: normalizedStatus,
   }
 }
@@ -82,10 +77,18 @@ function StatusBadge({ status }: { status: 'present' | 'absent' }) {
   )
 }
 
-export function AbsenceHistory() {
+export function AbsenceHistory({
+  refreshToken = 0,
+  onChanged,
+}: {
+  refreshToken?: number
+  onChanged?: () => void
+}) {
   const [records, setRecords] = useState<HistoryRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [mutatingId, setMutatingId] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const [month, setMonth] = useState('all')
   const [from, setFrom] = useState('')
@@ -119,7 +122,40 @@ export function AbsenceHistory() {
 
   useEffect(() => {
     void loadHistory()
-  }, [loadHistory])
+  }, [loadHistory, refreshToken])
+
+  const handleToggleStatus = async (row: HistoryRow, nextStatus: BackendAttendanceStatus) => {
+    setActionError(null)
+    setMutatingId(row.id)
+    try {
+      await updateAttendance(row.id, nextStatus)
+      setOpen((prev) =>
+        prev && prev.id === row.id ? { ...prev, status: nextStatus === 'Absent' ? 'absent' : 'present' } : prev,
+      )
+      await loadHistory()
+      onChanged?.()
+    } catch (err) {
+      setActionError(getApiErrorMessage(err, 'Unable to update attendance record.'))
+    } finally {
+      setMutatingId(null)
+    }
+  }
+
+  const handleDeleteRecord = async (row: HistoryRow) => {
+    if (!window.confirm(`Delete attendance record for ${row.subjectName} on ${row.date}?`)) return
+    setActionError(null)
+    setMutatingId(row.id)
+    try {
+      await deleteAttendance(row.id)
+      setOpen(null)
+      await loadHistory()
+      onChanged?.()
+    } catch (err) {
+      setActionError(getApiErrorMessage(err, 'Unable to delete attendance record.'))
+    } finally {
+      setMutatingId(null)
+    }
+  }
 
   const subjects = useMemo(() => {
     const map = new Map<string, { id: string; code: string; name: string }>()
@@ -386,14 +422,38 @@ export function AbsenceHistory() {
             </div>
           </Card>
 
-          <RecordDetailsModal record={open} onClose={() => setOpen(null)} />
+          <RecordDetailsModal
+            record={open}
+            busy={open ? mutatingId === open.id : false}
+            actionError={actionError}
+            onToggleStatus={handleToggleStatus}
+            onDelete={handleDeleteRecord}
+            onClose={() => {
+              setActionError(null)
+              setOpen(null)
+            }}
+          />
         </>
       )}
     </div>
   )
 }
 
-function RecordDetailsModal({ record, onClose }: { record: HistoryRow | null; onClose: () => void }) {
+function RecordDetailsModal({
+  record,
+  busy,
+  actionError,
+  onToggleStatus,
+  onDelete,
+  onClose,
+}: {
+  record: HistoryRow | null
+  busy: boolean
+  actionError: string | null
+  onToggleStatus: (row: HistoryRow, status: BackendAttendanceStatus) => void
+  onDelete: (row: HistoryRow) => void
+  onClose: () => void
+}) {
   if (!record) return null
   const rows: [string, string][] = [
     ['Date', fmtLong(fromISO(record.date))],
@@ -402,8 +462,15 @@ function RecordDetailsModal({ record, onClose }: { record: HistoryRow | null; on
     ['Class timing', record.startTime && record.endTime ? `${record.startTime} – ${record.endTime}` : '—'],
     ['Classroom', record.classroom || '—'],
   ]
+  const nextStatus: BackendAttendanceStatus = record.status === 'absent' ? 'Present' : 'Absent'
   return (
     <Modal open onClose={onClose} title="Attendance record details">
+      {actionError && (
+        <div role="alert" className="mb-4 flex gap-2 rounded-lg border border-fg-4 bg-card-2 p-3 text-xs text-fg">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
       <div className="flex items-center justify-between rounded-lg border border-line bg-card-2 px-4 py-3">
         <span className="text-sm text-fg-2">Recorded status</span>
         <StatusBadge status={record.status} />
@@ -422,7 +489,16 @@ function RecordDetailsModal({ record, onClose }: { record: HistoryRow | null; on
           advisor if you need to submit supporting documentation.
         </div>
       )}
-      <div className="mt-5 flex justify-end">
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" disabled={busy} onClick={() => onToggleStatus(record, nextStatus)}>
+            {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+            Mark as {nextStatus}
+          </Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onDelete(record)}>
+            <Trash2 className="size-3.5" /> Delete
+          </Button>
+        </div>
         <Button variant="primary" onClick={onClose}>
           Done
         </Button>

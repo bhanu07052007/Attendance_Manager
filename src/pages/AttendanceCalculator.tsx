@@ -15,7 +15,7 @@ import {
 import { fmtPct, type Tone } from '../lib/attendance'
 import { fmtMedium } from '../lib/dates'
 import { getApiErrorMessage } from '../services/api'
-import { computeOverallSummary, saveAttendanceSettings } from '../services/attendanceService'
+import { computeOverallSummary, getAttendanceSettings, saveAttendanceSettings } from '../services/attendanceService'
 import type {
   AttendanceAnalyticsResponse,
   AttendanceSettings,
@@ -30,6 +30,7 @@ import {
   IconButton,
   Input,
   Label,
+  Modal,
   PageHeader,
   Pill,
   ProgressRing,
@@ -471,10 +472,30 @@ function SafeBunkPlanner({
   )
 }
 
-function MissingSettingsForm({ onSaved }: { onSaved: () => void }) {
-  const [requiredPercentage, setRequiredPercentage] = useState('75')
-  const [safetyMargin, setSafetyMargin] = useState('5')
-  const [semesterEndDate, setSemesterEndDate] = useState('')
+function SettingsForm({
+  initial,
+  onSaved,
+  onCancel,
+  submitLabel,
+}: {
+  initial?: { requiredPercentage: number; safetyMargin: number; semesterEndDate: string } | null
+  onSaved: () => void
+  onCancel?: () => void
+  submitLabel?: string
+}) {
+  const toDateInput = (value?: string) => {
+    if (!value) return ''
+    const match = value.match(/^(\d{4}-\d{2}-\d{2})/)
+    return match ? match[1] : ''
+  }
+
+  const [requiredPercentage, setRequiredPercentage] = useState(
+    initial ? String(initial.requiredPercentage) : '75',
+  )
+  const [safetyMargin, setSafetyMargin] = useState(
+    initial ? String(initial.safetyMargin) : '5',
+  )
+  const [semesterEndDate, setSemesterEndDate] = useState(toDateInput(initial?.semesterEndDate))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -511,6 +532,68 @@ function MissingSettingsForm({ onSaved }: { onSaved: () => void }) {
   }
 
   return (
+    <form onSubmit={submit} className="space-y-4">
+      {error && (
+        <div role="alert" className="flex gap-2 rounded-lg border border-fg-4 bg-card-2 p-3 text-xs text-fg">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <Label htmlFor="set-req">Required percentage (%)</Label>
+          <Input
+            id="set-req"
+            type="number"
+            min={1}
+            max={100}
+            value={requiredPercentage}
+            onChange={(e) => setRequiredPercentage(e.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="set-margin">Safety margin (%)</Label>
+          <Input
+            id="set-margin"
+            type="number"
+            min={0}
+            max={99}
+            value={safetyMargin}
+            onChange={(e) => setSafetyMargin(e.target.value)}
+          />
+        </div>
+      </div>
+      <div>
+        <Label htmlFor="set-end">Semester end date</Label>
+        <Input
+          id="set-end"
+          type="date"
+          value={semesterEndDate}
+          onChange={(e) => setSemesterEndDate(e.target.value)}
+        />
+      </div>
+      <div className="flex flex-wrap justify-end gap-2 pt-1">
+        {onCancel && (
+          <Button type="button" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+        <Button type="submit" variant="primary" disabled={saving}>
+          {saving ? (
+            <>
+              <LoaderCircle className="size-4 animate-spin" /> Saving…
+            </>
+          ) : (
+            submitLabel || 'Save Settings & Load Analytics'
+          )}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function MissingSettingsForm({ onSaved }: { onSaved: () => void }) {
+  return (
     <Card className="mx-auto max-w-xl p-6">
       <div className="flex items-start gap-3">
         <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-card-2">
@@ -524,56 +607,9 @@ function MissingSettingsForm({ onSaved }: { onSaved: () => void }) {
         </div>
       </div>
 
-      <form onSubmit={submit} className="mt-6 space-y-4">
-        {error && (
-          <div role="alert" className="flex gap-2 rounded-lg border border-fg-4 bg-card-2 p-3 text-xs text-fg">
-            <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <Label htmlFor="set-req">Required percentage (%)</Label>
-            <Input
-              id="set-req"
-              type="number"
-              min={1}
-              max={100}
-              value={requiredPercentage}
-              onChange={(e) => setRequiredPercentage(e.target.value)}
-            />
-          </div>
-          <div>
-            <Label htmlFor="set-margin">Safety margin (%)</Label>
-            <Input
-              id="set-margin"
-              type="number"
-              min={0}
-              max={99}
-              value={safetyMargin}
-              onChange={(e) => setSafetyMargin(e.target.value)}
-            />
-          </div>
-        </div>
-        <div>
-          <Label htmlFor="set-end">Semester end date</Label>
-          <Input
-            id="set-end"
-            type="date"
-            value={semesterEndDate}
-            onChange={(e) => setSemesterEndDate(e.target.value)}
-          />
-        </div>
-        <Button type="submit" variant="primary" disabled={saving}>
-          {saving ? (
-            <>
-              <LoaderCircle className="size-4 animate-spin" /> Saving…
-            </>
-          ) : (
-            'Save Settings & Load Analytics'
-          )}
-        </Button>
-      </form>
+      <div className="mt-6">
+        <SettingsForm onSaved={onSaved} />
+      </div>
     </Card>
   )
 }
@@ -585,6 +621,7 @@ export function AttendanceCalculator({
   error,
   settingsMissing,
   onRetry,
+  onManageSchedule,
 }: {
   user: AuthUser
   analytics: AttendanceAnalyticsResponse | null
@@ -592,7 +629,42 @@ export function AttendanceCalculator({
   error: string | null
   settingsMissing: boolean
   onRetry: () => void
+  onManageSchedule: () => void
 }) {
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsDoc, setSettingsDoc] = useState<{
+    requiredPercentage: number
+    safetyMargin: number
+    semesterEndDate: string
+  } | null>(null)
+  const [settingsLoading, setSettingsLoading] = useState(false)
+  const [settingsError, setSettingsError] = useState<string | null>(null)
+
+  const openSettingsEditor = async () => {
+    setSettingsOpen(true)
+    setSettingsError(null)
+    setSettingsLoading(true)
+    try {
+      const res = await getAttendanceSettings()
+      setSettingsDoc({
+        requiredPercentage: res.data.requiredPercentage,
+        safetyMargin: res.data.safetyMargin,
+        semesterEndDate: res.data.semesterEndDate,
+      })
+    } catch (err) {
+      if (analytics?.settings) {
+        setSettingsDoc({
+          requiredPercentage: analytics.settings.requiredPercentage,
+          safetyMargin: analytics.settings.safetyMargin,
+          semesterEndDate: analytics.settings.semesterEndDate,
+        })
+      } else {
+        setSettingsError(getApiErrorMessage(err, 'Unable to load current settings.'))
+      }
+    } finally {
+      setSettingsLoading(false)
+    }
+  }
   const subjects = analytics?.data ?? []
   const settings = analytics?.settings ?? null
 
@@ -669,6 +741,9 @@ export function AttendanceCalculator({
             <Pill variant="outline" className="px-3 py-1 text-xs">
               <ShieldCheck className="size-3.5" /> Safe target: {settings.safeTarget}%
             </Pill>
+            <Button size="sm" onClick={() => void openSettingsEditor()}>
+              <Settings className="size-3.5" /> Settings
+            </Button>
             <Button size="sm" onClick={onRetry} disabled={loading}>
               <RefreshCw className={cx('size-3.5', loading && 'animate-spin')} /> Refresh
             </Button>
@@ -747,6 +822,9 @@ export function AttendanceCalculator({
             <p className="mt-1 text-xs text-fg-3">
               Add subjects and timetable entries to track subject-wise attendance analytics.
             </p>
+            <Button size="sm" variant="primary" className="mt-4" onClick={onManageSchedule}>
+              Add Subjects & Timetable
+            </Button>
           </Card>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
@@ -759,6 +837,30 @@ export function AttendanceCalculator({
       </section>
 
       {subjects.length > 0 && <SafeBunkPlanner overall={overall} subjects={subjects} settings={settings} />}
+
+      <Modal open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Attendance Settings">
+        {settingsLoading ? (
+          <div className="flex items-center justify-center gap-2 py-8 text-sm text-fg-3">
+            <LoaderCircle className="size-4 animate-spin text-fg" /> Loading current settings…
+          </div>
+        ) : settingsError ? (
+          <div role="alert" className="flex gap-2 rounded-lg border border-fg-4 bg-card-2 p-3 text-xs text-fg">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+            <span>{settingsError}</span>
+          </div>
+        ) : (
+          <SettingsForm
+            key={settingsDoc ? `${settingsDoc.requiredPercentage}-${settingsDoc.safetyMargin}-${settingsDoc.semesterEndDate}` : 'default'}
+            initial={settingsDoc}
+            submitLabel="Update Settings"
+            onCancel={() => setSettingsOpen(false)}
+            onSaved={() => {
+              setSettingsOpen(false)
+              onRetry()
+            }}
+          />
+        )}
+      </Modal>
     </div>
   )
 }

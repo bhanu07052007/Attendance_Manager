@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Bell,
+  BookOpen,
   CalendarX2,
   Calculator,
   ChevronDown,
@@ -11,17 +12,16 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react'
-import { NOTICES } from '../data/academic'
-import { fmtShort, fromISO } from '../lib/dates'
 import { fmtPct } from '../lib/attendance'
 import { useNow } from '../lib/useNow'
-import type { AuthUser, OverallSummary } from '../types/api'
+import type { AuthUser, OverallSummary, SubjectAttendanceAnalytics } from '../types/api'
 import { IconButton, Logo, cx } from './ui'
 
-export type Page = 'dashboard' | 'calculator' | 'mess' | 'history'
+export type Page = 'dashboard' | 'schedule' | 'calculator' | 'mess' | 'history'
 
 export const NAV: { id: Page; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'schedule', label: 'Subjects & Timetable', icon: BookOpen },
   { id: 'calculator', label: 'Attendance Calculator', icon: Calculator },
   { id: 'mess', label: 'Mess Menu', icon: UtensilsCrossed },
   { id: 'history', label: 'Absence History', icon: CalendarX2 },
@@ -54,11 +54,13 @@ function firstNameOf(name: string) {
 
 function Header({
   user,
+  shortfalls,
   onNavigate,
   onLogout,
   onMenu,
 }: {
   user: AuthUser
+  shortfalls: SubjectAttendanceAnalytics[]
   onNavigate: (p: Page) => void
   onLogout: () => void
   onMenu: () => void
@@ -70,7 +72,6 @@ function Header({
   const profRef = useRef<HTMLDivElement>(null)
   useOutside(bellRef, () => setBell(false))
   useOutside(profRef, () => setProfile(false))
-  const notices = NOTICES.slice(0, 5)
   const initials = initialsOf(user.name)
   const firstName = firstNameOf(user.name)
 
@@ -104,25 +105,37 @@ function Header({
           <div ref={bellRef} className="relative">
             <IconButton label="Notifications" onClick={() => setBell((b) => !b)} aria-expanded={bell}>
               <Bell className="size-[18px]" />
-              <span className="absolute top-2 right-2 size-2 rounded-full bg-fg ring-2 ring-card" />
+              {shortfalls.length > 0 && (
+                <span className="absolute top-2 right-2 size-2 rounded-full bg-fg ring-2 ring-card" />
+              )}
             </IconButton>
             {bell && (
               <div className="absolute right-0 mt-2 w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-line bg-card shadow-card">
                 <div className="flex items-center justify-between border-b border-line-2 px-4 py-3">
-                  <span className="text-sm font-semibold text-fg">Notifications</span>
-                  <span className="text-xs text-fg-3">{notices.length} new</span>
+                  <span className="text-sm font-semibold text-fg">Attendance Alerts</span>
+                  <span className="text-xs text-fg-3">{shortfalls.length}</span>
                 </div>
-                <ul className="max-h-80 divide-y divide-line-2 overflow-auto">
-                  {notices.map((n) => (
-                    <li key={n.id} className="px-4 py-3 hover:bg-card-2">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[13px] font-medium text-fg">{n.title}</span>
-                        <span className="shrink-0 text-[11px] text-fg-4">{fmtShort(fromISO(n.date))}</span>
-                      </div>
-                      <p className="mt-0.5 line-clamp-2 text-xs text-fg-3">{n.detail}</p>
-                    </li>
-                  ))}
-                </ul>
+                {shortfalls.length === 0 ? (
+                  <p className="px-4 py-6 text-center text-xs text-fg-3">
+                    No attendance shortfalls detected.
+                  </p>
+                ) : (
+                  <ul className="max-h-80 divide-y divide-line-2 overflow-auto">
+                    {shortfalls.map((s) => (
+                      <li key={s.subjectId} className="px-4 py-3 hover:bg-card-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[13px] font-medium text-fg">{s.subjectName}</span>
+                          <span className="shrink-0 text-[11px] font-semibold text-fg tabular">
+                            {fmtPct(s.currentPercentage)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-fg-3">
+                          Below {s.requiredPercentage}% target · attend next {s.classesToAttendForRequired ?? '—'} classes
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
           </div>
@@ -249,7 +262,7 @@ function SidebarNav({
           onClick={onLogout}
           className="flex h-11 w-full items-center gap-3 rounded-lg border border-line-2 px-3 text-sm font-medium text-fg transition-colors hover:bg-card-2"
         >
-          <span className="w-4 text-[11px] text-fg-4 tabular">05</span>
+          <span className="w-4 text-[11px] text-fg-4 tabular">06</span>
           <LogOut className="size-[18px]" /> Logout
         </button>
       </div>
@@ -263,6 +276,7 @@ export function AppShell({
   onNavigate,
   onLogout,
   overall,
+  shortfalls,
   analyticsLoading,
   children,
 }: {
@@ -271,6 +285,7 @@ export function AppShell({
   onNavigate: (p: Page) => void
   onLogout: () => void
   overall: OverallSummary | null
+  shortfalls: SubjectAttendanceAnalytics[]
   analyticsLoading?: boolean
   children: ReactNode
 }) {
@@ -281,11 +296,23 @@ export function AppShell({
   }
   return (
     <div className="min-h-screen bg-sunken">
-      <Header user={user} onNavigate={go} onLogout={onLogout} onMenu={() => setDrawer(true)} />
+      <Header
+        user={user}
+        shortfalls={shortfalls}
+        onNavigate={go}
+        onLogout={onLogout}
+        onMenu={() => setDrawer(true)}
+      />
       <div className="flex">
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
         <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] w-64 shrink-0 border-l border-line-2 bg-side lg:block">
-          <SidebarNav page={page} onNavigate={go} onLogout={onLogout} overall={overall} analyticsLoading={analyticsLoading} />
+          <SidebarNav
+            page={page}
+            onNavigate={go}
+            onLogout={onLogout}
+            overall={overall}
+            analyticsLoading={analyticsLoading}
+          />
         </aside>
       </div>
 
@@ -300,7 +327,13 @@ export function AppShell({
               </IconButton>
             </div>
             <div className="flex-1">
-              <SidebarNav page={page} onNavigate={go} onLogout={onLogout} overall={overall} analyticsLoading={analyticsLoading} />
+              <SidebarNav
+                page={page}
+                onNavigate={go}
+                onLogout={onLogout}
+                overall={overall}
+                analyticsLoading={analyticsLoading}
+              />
             </div>
           </aside>
         </div>

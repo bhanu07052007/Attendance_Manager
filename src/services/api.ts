@@ -45,9 +45,12 @@ api.interceptors.response.use(
   (error) => {
     const status = error?.response?.status
     const requestUrl: string = error?.config?.url ?? ''
-    const isAuthLogin = requestUrl.includes('/auth/login')
+    const isAuthEndpoint =
+      requestUrl.includes('/auth/login') ||
+      requestUrl.includes('/auth/register') ||
+      requestUrl.includes('/auth/verify-otp')
 
-    if (status === 401 && !isAuthLogin) {
+    if (status === 401 && !isAuthEndpoint) {
       clearStoredAuth()
       const msg =
         error?.response?.data?.message || 'Your session has expired. Please sign in again.'
