@@ -6,7 +6,9 @@ import type {
   AttendanceSettings,
   AttendanceSettingsResponse,
   BackendAttendanceStatus,
+  ClassType,
   OverallSummary,
+  PendingAttendanceResponse,
   SubjectAttendanceAnalytics,
 } from '../types/api'
 
@@ -21,11 +23,27 @@ export async function getAttendanceAnalytics(): Promise<AttendanceAnalyticsRespo
 export async function getAttendanceHistory(params?: {
   subjectId?: string
   timetableId?: string
+  extraClassId?: string
+  classType?: ClassType
+  status?: BackendAttendanceStatus
   date?: string
+  from?: string
+  to?: string
+  month?: string
 }): Promise<AttendanceListResponse> {
   const { data } = await api.get<AttendanceListResponse>('/attendance/', { params })
   if (!data || !Array.isArray(data.attendance)) {
     throw new Error('Invalid attendance history response from server.')
+  }
+  return data
+}
+
+export async function getPendingAttendance(today?: string): Promise<PendingAttendanceResponse> {
+  const { data } = await api.get<PendingAttendanceResponse>('/attendance/pending', {
+    params: today ? { today } : undefined,
+  })
+  if (!data || !data.success || !Array.isArray(data.pending)) {
+    throw new Error('Invalid pending attendance response from server.')
   }
   return data
 }
@@ -46,7 +64,9 @@ export async function saveAttendanceSettings(payload: {
 
 export async function markAttendance(payload: {
   subjectId: string
-  timetableId: string
+  classType?: ClassType
+  timetableId?: string | null
+  extraClassId?: string | null
   date: string
   status: BackendAttendanceStatus
 }): Promise<AttendanceMutationResponse> {
@@ -70,21 +90,28 @@ export async function deleteAttendance(id: string): Promise<AttendanceMutationRe
 /**
  * Computes overall attendance strictly as:
  * (Total attended classes / Total conducted classes) * 100
- * Never takes a simple average of subject percentages.
+ * Cancelled classes are excluded from both numerator and denominator.
  */
 export function computeOverallSummary(
   subjects: SubjectAttendanceAnalytics[],
   settings: AttendanceSettings | null,
+  backendOverall?: OverallSummary,
 ): OverallSummary {
+  if (backendOverall) {
+    return backendOverall
+  }
+
   let conducted = 0
   let attended = 0
   let absent = 0
+  let cancelled = 0
   let remaining = 0
 
   for (const s of subjects) {
     conducted += s.totalConducted
     attended += s.attended
     absent += s.absent
+    cancelled += s.cancelled ?? 0
     remaining += s.remainingClasses
   }
 
@@ -96,6 +123,7 @@ export function computeOverallSummary(
     conducted,
     attended,
     absent,
+    cancelled,
     remaining,
     pct,
     requiredPercentage,

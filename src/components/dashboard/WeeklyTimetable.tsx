@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { CalendarDays, Clock, MapPin, Plus } from 'lucide-react'
+import { Ban, CalendarDays, Clock, MapPin, Plus } from 'lucide-react'
 import {
   DAY_NAMES,
   DAY_SHORT,
@@ -8,54 +8,111 @@ import {
   fmtShort,
   getSubjectFromTimetable,
   minutesOf,
+  normalizeDateKey,
   startOfWeek,
+  toISO,
   toMinutes,
 } from '../../lib/dates'
-import type { TimetableEntry, Weekday } from '../../types/api'
+import type { ExtraClassDoc, TimetableEntry, Weekday } from '../../types/api'
 import { Button, Card, CardHeader, Pill, Segmented, cx } from '../ui'
+
+interface DisplayCellItem {
+  id: string
+  subjectName: string
+  subjectCode: string
+  startTime: string
+  endTime: string
+  classroom: string
+  isExtra: boolean
+  isCancelled: boolean
+}
+
+function getExtraSubject(extra: ExtraClassDoc) {
+  if (extra.subject && typeof extra.subject === 'object') {
+    return { name: extra.subject.name, code: extra.subject.code }
+  }
+  return { name: 'Deleted subject', code: '—' }
+}
 
 export function WeeklyTimetable({
   now,
   timetable,
+  extraClasses,
   onManageSchedule,
 }: {
   now: Date
   timetable: TimetableEntry[]
+  extraClasses: ExtraClassDoc[]
   onManageSchedule: () => void
 }) {
   const todayIdx = dayIndex(now)
   const todayName = DAY_NAMES[todayIdx]
   const weekStart = startOfWeek(now)
   const weekEnd = addDays(weekStart, 6)
+  const weekStartKey = toISO(weekStart)
+  const weekEndKey = toISO(weekEnd)
   const nowMinutes = minutesOf(now)
 
   const [view, setView] = useState<'week' | 'day'>('week')
   const [selectedDay, setSelectedDay] = useState<Weekday>(todayName)
 
   const byDay = useMemo(() => {
-    const map = new Map<Weekday, TimetableEntry[]>()
+    const map = new Map<Weekday, DisplayCellItem[]>()
     for (const d of DAY_NAMES) map.set(d, [])
+
     for (const entry of timetable) {
-      const list = map.get(entry.day) ?? []
-      list.push(entry)
-      map.set(entry.day, list)
+      const subj = getSubjectFromTimetable(entry)
+      map.get(entry.day)?.push({
+        id: `REG_${entry._id}`,
+        subjectName: subj.name,
+        subjectCode: subj.code,
+        startTime: entry.startTime,
+        endTime: entry.endTime,
+        classroom: entry.classroom ?? '',
+        isExtra: false,
+        isCancelled: false,
+      })
     }
+
+    // Overlay one-time extra classes that fall within this week (never alters recurring timetable)
+    for (const extra of extraClasses) {
+      const key = normalizeDateKey(extra.date)
+      if (key < weekStartKey || key > weekEndKey) continue
+      const [y, m, d] = key.split('-').map(Number)
+      const dt = new Date(y, m - 1, d)
+      const dayName = DAY_NAMES[dayIndex(dt)]
+      const subj = getExtraSubject(extra)
+      map.get(dayName)?.push({
+        id: `EXT_${extra._id}`,
+        subjectName: subj.name,
+        subjectCode: subj.code,
+        startTime: extra.startTime,
+        endTime: extra.endTime,
+        classroom: extra.classroom ?? '',
+        isExtra: true,
+        isCancelled: Boolean(extra.isCancelled),
+      })
+    }
+
     for (const d of DAY_NAMES) {
       map.get(d)?.sort((a, b) => a.startTime.localeCompare(b.startTime))
     }
     return map
-  }, [timetable])
+  }, [timetable, extraClasses, weekStartKey, weekEndKey])
 
   const timeSlots = useMemo(() => {
     const set = new Map<string, { start: string; end: string }>()
-    for (const entry of timetable) {
-      const key = `${entry.startTime}-${entry.endTime}`
-      if (!set.has(key)) set.set(key, { start: entry.startTime, end: entry.endTime })
+    for (const list of byDay.values()) {
+      for (const item of list) {
+        const key = `${item.startTime}-${item.endTime}`
+        if (!set.has(key)) set.set(key, { start: item.startTime, end: item.endTime })
+      }
     }
     return [...set.values()].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end))
-  }, [timetable])
+  }, [byDay])
 
   const dayEntries = byDay.get(selectedDay) ?? []
+  const hasAny = [...byDay.values()].some((list) => list.length > 0)
 
   return (
     <Card className="p-5">
@@ -81,11 +138,11 @@ export function WeeklyTimetable({
         }
       />
 
-      {timetable.length === 0 ? (
+      {!hasAny ? (
         <div className="mt-5 rounded-xl border border-dashed border-line p-10 text-center">
           <p className="text-sm font-medium text-fg">Your timetable is empty</p>
           <p className="mt-1 text-xs text-fg-3">
-            Add your subjects and Monday–Sunday class slots to view your full weekly timetable here.
+            Add your subjects, regular Monday–Sunday slots, or one-time extra classes to view your schedule here.
           </p>
           <Button variant="primary" size="sm" className="mt-4" onClick={onManageSchedule}>
             <Plus className="size-3.5" /> Set up timetable
@@ -105,12 +162,12 @@ export function WeeklyTimetable({
                   aria-pressed={active}
                   className={cx(
                     'relative flex flex-col items-center rounded-lg border py-2 transition-colors',
-                    active ? 'border-fg bg-raised' : 'border-line-2 bg-card-2 hover:border-line hover:bg-raised',
+                    active ? 'border-accent bg-accent/15' : 'border-line-2 bg-card-2 hover:border-line hover:bg-raised',
                   )}
                 >
                   <span className="text-[11px] font-medium text-fg-3 uppercase">{DAY_SHORT[i]}</span>
-                  <span className="mt-0.5 text-sm font-semibold text-fg tabular">{dt.getDate()}</span>
-                  {isToday && <span className="absolute bottom-1 size-1 rounded-full bg-fg" aria-label="Today" />}
+                  <span className="mt-0.5 text-sm font-semibold text-fg-strong tabular">{dt.getDate()}</span>
+                  {isToday && <span className="absolute bottom-1 size-1 rounded-full bg-accent" aria-label="Today" />}
                 </button>
               )
             })}
@@ -132,32 +189,49 @@ export function WeeklyTimetable({
             </div>
           ) : (
             <ul className="space-y-2.5">
-              {dayEntries.map((entry) => {
-                const subj = getSubjectFromTimetable(entry)
+              {dayEntries.map((item) => {
                 const isCurrent =
-                  entry.day === todayName &&
-                  nowMinutes >= toMinutes(entry.startTime) &&
-                  nowMinutes < toMinutes(entry.endTime)
+                  !item.isCancelled &&
+                  selectedDay === todayName &&
+                  nowMinutes >= toMinutes(item.startTime) &&
+                  nowMinutes < toMinutes(item.endTime)
                 return (
                   <li
-                    key={entry._id}
+                    key={item.id}
                     className={cx(
                       'flex flex-col gap-2 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between',
-                      isCurrent ? 'border-fg bg-raised' : 'border-line-2 bg-card-2',
+                      item.isCancelled
+                        ? 'hatch border-dashed border-cancelled/45'
+                        : isCurrent
+                          ? 'border-accent/60 bg-accent/10'
+                          : 'border-line-2 bg-card-2',
                     )}
                   >
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-fg">{subj.name}</span>
-                        <Pill variant="outline">{subj.code}</Pill>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={cx(
+                            'text-sm font-semibold text-fg',
+                            item.isCancelled && 'line-through decoration-fg-3',
+                          )}
+                        >
+                          {item.subjectName}
+                        </span>
+                        <Pill variant="outline">{item.subjectCode}</Pill>
+                        {item.isExtra && <Pill variant="strong">Extra Class</Pill>}
+                        {item.isCancelled && (
+                          <Pill variant="outline" className="border-dashed border-cancelled/50 bg-cancelled/10 text-cancelled">
+                            Cancelled
+                          </Pill>
+                        )}
                         {isCurrent && <Pill variant="strong">Ongoing</Pill>}
                       </div>
                       <div className="mt-1 flex flex-wrap gap-4 text-xs text-fg-3">
                         <span className="inline-flex items-center gap-1 tabular">
-                          <Clock className="size-3.5" /> {entry.startTime} – {entry.endTime}
+                          <Clock className="size-3.5" /> {item.startTime} – {item.endTime}
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <MapPin className="size-3.5" /> {entry.classroom?.trim() || 'Room not specified'}
+                          <MapPin className="size-3.5" /> {item.classroom.trim() || 'Room not specified'}
                         </span>
                       </div>
                     </div>
@@ -170,9 +244,10 @@ export function WeeklyTimetable({
       ) : (
         <>
           <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-fg-3">
-            <Legend swatch="border-fg bg-raised" label="Today / Ongoing" />
-            <Legend swatch="border-line-2 bg-card-2" label="Class" />
-            <Legend swatch="border-dashed border-line-2" label="Free slot" />
+            <Legend swatch="border-accent/60 bg-accent/15" label="Today / Ongoing" />
+            <Legend swatch="border-line-2 bg-card-2" label="Regular class" />
+            <Legend swatch="border-accent/60 border-dashed bg-card-2" label="Extra class" />
+            <Legend swatch="hatch border-dashed border-cancelled/50" label="Cancelled" />
           </div>
 
           <div className="-mx-5 mt-4 overflow-x-auto px-5 pb-1">
@@ -187,7 +262,7 @@ export function WeeklyTimetable({
                   }}
                   className={cx(
                     'rounded-lg border px-2 py-2 text-center transition-colors hover:border-fg-4',
-                    i === todayIdx ? 'border-fg bg-raised' : 'border-line-2 bg-card-2',
+                    i === todayIdx ? 'border-accent/60 bg-accent/15' : 'border-line-2 bg-card-2',
                   )}
                 >
                   <div className="text-[13px] font-semibold text-fg">{DAY_SHORT[i]}</div>
@@ -211,38 +286,57 @@ export function WeeklyTimetable({
                     const isCurrent =
                       isToday && nowMinutes >= toMinutes(slot.start) && nowMinutes < toMinutes(slot.end)
                     return (
-                      <div key={day} className={cx(isToday && 'rounded-lg bg-white/[0.03]')}>
+                      <div key={day} className={cx(isToday && 'rounded-lg bg-accent/[0.04]')}>
                         {matches.length === 0 ? (
                           <div className="flex h-full min-h-[76px] items-center justify-center rounded-lg border border-dashed border-line-2 text-[11px] text-fg-4">
                             Free
                           </div>
                         ) : (
                           <div className="flex h-full flex-col gap-1">
-                            {matches.map((entry) => {
-                              const subj = getSubjectFromTimetable(entry)
-                              return (
-                                <div
-                                  key={entry._id}
-                                  className={cx(
-                                    'flex h-full min-h-[76px] flex-col rounded-lg border p-2 text-left',
-                                    isCurrent
-                                      ? 'border-fg bg-raised'
-                                      : isToday
-                                        ? 'border-line bg-raised'
-                                        : 'border-line-2 bg-card-2',
+                            {matches.map((item) => (
+                              <div
+                                key={item.id}
+                                className={cx(
+                                  'flex h-full min-h-[76px] flex-col rounded-lg border p-2 text-left',
+                                  item.isCancelled
+                                    ? 'hatch border-dashed border-cancelled/45'
+                                    : item.isExtra
+                                      ? 'border-dashed border-accent/60 bg-accent/[0.07]'
+                                      : isCurrent
+                                        ? 'border-accent bg-accent/15'
+                                        : isToday
+                                          ? 'border-line bg-raised'
+                                          : 'border-line-2 bg-card-2',
+                                )}
+                                title={`${item.subjectName} (${item.subjectCode}) · ${item.startTime}–${item.endTime}${item.isExtra ? ' · Extra Class' : ''}${item.isCancelled ? ' · Cancelled' : ''}`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span
+                                    className={cx(
+                                      'truncate text-[12px] font-semibold text-fg',
+                                      item.isCancelled && 'line-through decoration-fg-3',
+                                    )}
+                                  >
+                                    {item.subjectCode}
+                                  </span>
+                                  {item.isCancelled ? (
+                                    <Ban className="size-3 shrink-0 text-cancelled" aria-label="Cancelled" />
+                                  ) : (
+                                    item.isExtra && (
+                                      <span className="rounded border border-accent/60 px-1 text-[9px] font-medium tracking-wide text-accent uppercase">
+                                        Extra
+                                      </span>
+                                    )
                                   )}
-                                  title={`${subj.name} (${subj.code}) · ${entry.startTime}–${entry.endTime}${entry.classroom ? ` · ${entry.classroom}` : ''}`}
-                                >
-                                  <div className="truncate text-[12px] font-semibold text-fg">{subj.code}</div>
-                                  <div className="mt-0.5 line-clamp-2 text-[11px] leading-tight text-fg-2">
-                                    {subj.name}
-                                  </div>
-                                  <div className="mt-auto truncate pt-1 text-[10px] text-fg-3">
-                                    {entry.classroom?.trim() || '—'}
-                                  </div>
                                 </div>
-                              )
-                            })}
+                                <div className="mt-0.5 line-clamp-2 text-[11px] leading-tight text-fg-2">
+                                  {item.subjectName}
+                                </div>
+                                <div className="mt-auto truncate pt-1 text-[10px] text-fg-3">
+                                  {item.isCancelled ? 'Cancelled' : item.classroom.trim() || '—'}
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         )}
                       </div>

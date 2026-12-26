@@ -4,7 +4,8 @@ import {
     markAttendance,
     getAttendance,
     updateAttendance,
-    deleteAttendance
+    deleteAttendance,
+    getPendingAttendance
 } from "../controllers/attendanceController.js";
 
 import {
@@ -17,14 +18,8 @@ import authMiddleware from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-// Existing attendance APIs
-router.post("/", authMiddleware, markAttendance);
-
-router.get("/", authMiddleware, getAttendance);
-
-router.put("/:id", authMiddleware, updateAttendance);
-
-router.delete("/:id", authMiddleware, deleteAttendance);
+// Pending attendance reminders API
+router.get("/pending", authMiddleware, getPendingAttendance);
 
 // Attendance settings APIs
 router.post(
@@ -45,5 +40,14 @@ router.get(
     authMiddleware,
     getAttendanceAnalytics
 );
+
+// Attendance CRUD APIs
+router.post("/", authMiddleware, markAttendance);
+
+router.get("/", authMiddleware, getAttendance);
+
+router.put("/:id", authMiddleware, updateAttendance);
+
+router.delete("/:id", authMiddleware, deleteAttendance);
 
 export default router;

@@ -20,13 +20,13 @@ export function Button({
     <button
       {...props}
       className={cx(
-        'inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-fg/70 focus-visible:ring-offset-2 focus-visible:ring-offset-ink disabled:cursor-not-allowed disabled:opacity-40',
+        'inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-2 focus-visible:ring-offset-ink disabled:cursor-not-allowed disabled:opacity-45',
         size === 'sm' && 'h-8 px-3 text-[13px]',
         size === 'md' && 'h-10 px-4 text-sm',
         size === 'lg' && 'h-12 px-5 text-[15px]',
-        variant === 'primary' && 'bg-fg text-ink hover:bg-fg-2 active:bg-fg-3',
+        variant === 'primary' && 'bg-accent text-fg-strong hover:bg-accent-hover active:bg-accent-active',
         variant === 'secondary' && 'border border-line bg-card-2 text-fg hover:border-fg-4 hover:bg-raised',
-        variant === 'ghost' && 'text-fg-2 hover:bg-card-2 hover:text-fg',
+        variant === 'ghost' && 'text-fg-3 hover:bg-card-2 hover:text-fg-strong',
         className,
       )}
     >
@@ -47,7 +47,7 @@ export function IconButton({
       title={label}
       {...props}
       className={cx(
-        'relative inline-flex size-10 items-center justify-center rounded-lg border border-line bg-card text-fg transition-colors hover:bg-raised focus-visible:ring-2 focus-visible:ring-fg/70 outline-none disabled:opacity-40',
+        'relative inline-flex size-10 items-center justify-center rounded-lg border border-line bg-card-2 text-fg transition-colors hover:border-fg-4 hover:bg-raised focus-visible:ring-2 focus-visible:ring-accent/70 outline-none disabled:opacity-45',
         className,
       )}
     >
@@ -90,7 +90,7 @@ export function CardHeader({
           </span>
         )}
         <div className="min-w-0">
-          <h2 className="text-[15px] font-semibold tracking-tight text-fg">{title}</h2>
+          <h2 className="text-[15px] font-semibold tracking-tight text-fg-strong">{title}</h2>
           {subtitle && <p className="mt-0.5 text-[13px] text-fg-3">{subtitle}</p>}
         </div>
       </div>
@@ -103,7 +103,7 @@ export function PageHeader({ title, subtitle, action }: { title: string; subtitl
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-fg sm:text-[28px]">{title}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-fg-strong sm:text-[28px]">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-fg-3">{subtitle}</p>}
       </div>
       {action}
@@ -126,7 +126,7 @@ export function Pill({
         'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium tracking-wide whitespace-nowrap',
         variant === 'muted' && 'bg-raised text-fg-2',
         variant === 'outline' && 'border border-line text-fg-2',
-        variant === 'strong' && 'border border-fg bg-raised text-fg',
+        variant === 'strong' && 'border border-accent/50 bg-accent/15 text-fg-strong',
         variant === 'dashed' && 'border border-dashed border-fg-4 text-fg-3',
         className,
       )}
@@ -154,8 +154,8 @@ export function Input({
   return (
     <div
       className={cx(
-        'flex h-11 items-center gap-2.5 rounded-lg border bg-field px-3 transition-colors focus-within:border-fg',
-        invalid ? 'border-fg-3' : 'border-line hover:border-fg-4',
+        'flex h-11 items-center gap-2.5 rounded-lg border bg-field px-3 transition-colors focus-within:border-accent',
+        invalid ? 'border-absent' : 'border-line hover:border-fg-4',
         className,
       )}
     >
@@ -174,7 +174,7 @@ export function Select({ className, children, ...props }: SelectHTMLAttributes<H
     <div className={cx('relative', className)}>
       <select
         {...props}
-        className="h-10 w-full cursor-pointer appearance-none rounded-lg border border-line bg-field pr-9 pl-3 text-sm text-fg outline-none transition-colors hover:border-fg-4 focus:border-fg"
+        className="h-10 w-full cursor-pointer appearance-none rounded-lg border border-line bg-field pr-9 pl-3 text-sm text-fg outline-none transition-colors hover:border-fg-4 focus:border-accent"
       >
         {children}
       </select>
@@ -207,7 +207,9 @@ export function Segmented<T extends string>({
           className={cx(
             'inline-flex items-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors',
             size === 'md' ? 'h-8 px-3 text-[13px]' : 'h-7 px-2.5 text-xs',
-            value === o.value ? 'bg-raised text-fg shadow-[inset_0_0_0_1px_#5a5a5a]' : 'text-fg-3 hover:text-fg',
+            value === o.value
+              ? 'bg-accent/15 text-fg-strong shadow-[inset_0_0_0_1px_rgba(99,102,241,0.55)]'
+              : 'text-fg-3 hover:text-fg-strong',
           )}
         >
           {o.label}
@@ -277,15 +279,15 @@ export function ProgressRing({
             y1={size / 2 + inner * Math.sin(a)}
             x2={size / 2 + outer * Math.cos(a)}
             y2={size / 2 + outer * Math.sin(a)}
-            stroke="#ffffff"
+            stroke="#f1f3f5"
             strokeWidth={2}
             strokeLinecap="round"
           />
         )}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        {tone === 'low' && <TriangleAlert className={cx('mb-0.5 text-fg', big ? 'size-5' : 'size-3.5')} aria-label={`Below ${clampedTarget}%`} />}
-        <span className={cx('font-semibold tracking-tight text-fg tabular', big ? 'text-4xl' : 'text-xl')}>
+        {tone === 'low' && <TriangleAlert className={cx('mb-0.5 text-absent', big ? 'size-5' : 'size-3.5')} aria-label={`Below ${clampedTarget}%`} />}
+        <span className={cx('font-semibold tracking-tight text-fg-strong tabular', big ? 'text-4xl' : 'text-xl')}>
           {v.toFixed(1).replace(/\.0$/, '')}
           <span className={cx('font-medium text-fg-3', big ? 'text-xl' : 'text-sm')}>%</span>
         </span>
@@ -297,13 +299,20 @@ export function ProgressRing({
 
 export function ToneBadge({ tone, label }: { tone: Tone; label?: string }) {
   return (
-    <Pill variant={tone === 'good' ? 'strong' : tone === 'near' ? 'outline' : 'dashed'}>
-      {tone === 'low' ? (
-        <TriangleAlert className="size-3 text-fg" />
-      ) : (
-        <span className={cx('size-1.5 rounded-full', tone === 'good' ? 'bg-tone-good' : 'bg-tone-near')} />
+    <Pill
+      variant="outline"
+      className={cx(
+        tone === 'good' && 'border-present/40 bg-present/10 text-present',
+        tone === 'near' && 'border-cancelled/40 bg-cancelled/10 text-cancelled',
+        tone === 'low' && 'border-absent/40 bg-absent/10 text-absent',
       )}
-      <span className={tone === 'low' ? 'text-fg' : undefined}>{label ?? TONE_LABEL[tone]}</span>
+    >
+      {tone === 'low' ? (
+        <TriangleAlert className="size-3" />
+      ) : (
+        <span className={cx('size-1.5 rounded-full', tone === 'good' ? 'bg-present' : 'bg-tone-near')} />
+      )}
+      <span>{label ?? TONE_LABEL[tone]}</span>
     </Pill>
   )
 }
@@ -313,16 +322,16 @@ export function Logo({ compact = false }: { compact?: boolean }) {
     <div className="flex items-center gap-3">
       <span className="relative inline-flex size-9 items-center justify-center rounded-lg border border-line bg-card-2">
         <svg viewBox="0 0 24 24" className="size-5" aria-hidden>
-          <rect x="4" y="9" width="2.6" height="11" rx="1" fill="#fff" />
-          <rect x="10.7" y="6" width="2.6" height="14" rx="1" fill="#fff" />
-          <rect x="17.4" y="3" width="2.6" height="17" rx="1" fill="#fff" />
-          <circle cx="5.3" cy="5" r="1.4" fill="#bdbdbd" />
+          <rect x="4" y="9" width="2.6" height="11" rx="1" fill="#f1f3f5" />
+          <rect x="10.7" y="6" width="2.6" height="14" rx="1" fill="#f1f3f5" />
+          <rect x="17.4" y="3" width="2.6" height="17" rx="1" fill="#f1f3f5" />
+          <circle cx="5.3" cy="5" r="1.5" fill="#6366f1" />
         </svg>
       </span>
       {!compact && (
         <div className="leading-tight">
-          <div className="text-[15px] font-semibold tracking-[0.08em] text-fg">IIITDM</div>
-          <div className="text-[11px] text-fg-3">Attendance System</div>
+          <div className="text-[15px] font-semibold tracking-[0.08em] text-fg-strong">Attendance</div>
+          <div className="text-[11px] text-fg-3">Portal</div>
         </div>
       )}
     </div>
@@ -333,7 +342,7 @@ export function Stat({ label, value, hint }: { label: string; value: ReactNode; 
   return (
     <div className="rounded-lg border border-line-2 bg-card-2 px-3 py-2.5">
       <div className="text-[11px] font-medium tracking-wide text-fg-3 uppercase">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold text-fg tabular">{value}</div>
+      <div className="mt-0.5 text-lg font-semibold text-fg-strong tabular">{value}</div>
       {hint && <div className="text-[11px] text-fg-4">{hint}</div>}
     </div>
   )
@@ -355,7 +364,7 @@ export function Modal({
   if (!open) return null
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       role="dialog"
       aria-modal
@@ -367,7 +376,7 @@ export function Modal({
         )}
       >
         <div className="flex items-center justify-between border-b border-line-2 px-5 py-4">
-          <h3 className="text-base font-semibold text-fg">{title}</h3>
+          <h3 className="text-base font-semibold text-fg-strong">{title}</h3>
           <Button variant="ghost" size="sm" onClick={onClose}>
             Close
           </Button>

@@ -16,11 +16,6 @@ const userSchema = new mongoose.Schema({
         trim: true
     },
 
-    password: {
-        type: String,
-        required: true
-    },
-
     role: {
         type: String,
         enum: ["student", "admin"],
@@ -29,7 +24,7 @@ const userSchema = new mongoose.Schema({
 
     isEmailVerified: {
         type: Boolean,
-        default: false
+        default: true
     }
 
 }, { timestamps: true });

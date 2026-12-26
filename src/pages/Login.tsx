@@ -1,30 +1,26 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import axios from 'axios'
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
-  Eye,
-  EyeOff,
-  Info,
   KeyRound,
   LoaderCircle,
-  Lock,
   Mail,
   TriangleAlert,
   UserRound,
 } from 'lucide-react'
-import { Button, Input, Label, Logo, Segmented, cx } from '../components/ui'
+import { Button, Input, Label, Logo, cx } from '../components/ui'
 import { getApiErrorMessage } from '../services/api'
 import {
   IIITDM_EMAIL_REGEX,
-  loginStudent,
-  registerStudent,
   saveSession,
+  sendLoginOTP,
   verifyStudentOTP,
 } from '../services/authService'
 import type { AuthUser } from '../types/api'
 
-type AuthMode = 'login' | 'register' | 'verify'
+type AuthStep = 'email' | 'otp'
 
 export function Login({
   onSignIn,
@@ -33,28 +29,14 @@ export function Login({
   onSignIn: (user: AuthUser) => void
   sessionMessage?: string | null
 }) {
-  const [mode, setMode] = useState<AuthMode>('login')
-
-  // Login fields
+  const [step, setStep] = useState<AuthStep>('email')
   const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [show, setShow] = useState(false)
-  const [remember, setRemember] = useState(true)
-  const [forgot, setForgot] = useState(false)
-
-  // Registration fields
-  const [regName, setRegName] = useState('')
-  const [regEmail, setRegEmail] = useState('')
-  const [regPassword, setRegPassword] = useState('')
-  const [regConfirm, setRegConfirm] = useState('')
-  const [regShow, setRegShow] = useState(false)
-
-  // OTP fields
-  const [otpEmail, setOtpEmail] = useState('')
+  const [name, setName] = useState('')
+  const [requiresName, setRequiresName] = useState(false)
   const [otp, setOtp] = useState('')
+  const [remember, setRemember] = useState(true)
   const [cooldown, setCooldown] = useState(0)
 
-  // Feedback
   const [loading, setLoading] = useState(false)
   const [authError, setAuthError] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
@@ -66,67 +48,43 @@ export function Login({
     return () => clearInterval(id)
   }, [cooldown])
 
-  const switchMode = (next: 'login' | 'register') => {
-    setMode(next)
-    setAuthError(null)
-    setSuccessMsg(null)
-    setErrors({})
-  }
-
-  const handleLogin = async (e: FormEvent) => {
+  const handleSendOtp = async (e: FormEvent) => {
     e.preventDefault()
     setAuthError(null)
     setSuccessMsg(null)
     const next: Record<string, string> = {}
     const trimmedEmail = email.trim().toLowerCase()
+
     if (!trimmedEmail) next.email = 'Enter your college email'
     else if (!IIITDM_EMAIL_REGEX.test(trimmedEmail))
-      next.email = 'Use your official @iiitdm.ac.in college email'
-    if (!password) next.password = 'Enter your password'
-    setErrors(next)
-    if (Object.keys(next).length > 0) return
+      next.email = 'Only official @iiitdm.ac.in email addresses are accepted'
 
-    setLoading(true)
-    try {
-      const response = await loginStudent(trimmedEmail, password)
-      saveSession(response.token, response.user, remember)
-      onSignIn(response.user)
-    } catch (error) {
-      setAuthError(getApiErrorMessage(error, 'Unable to sign in. Please check your credentials.'))
-    } finally {
-      setLoading(false)
+    if (requiresName && !name.trim()) {
+      next.name = 'Enter your full name to create your account'
     }
-  }
-
-  const handleRegister = async (e: FormEvent) => {
-    e.preventDefault()
-    setAuthError(null)
-    setSuccessMsg(null)
-    const next: Record<string, string> = {}
-    const trimmedName = regName.trim()
-    const trimmedEmail = regEmail.trim().toLowerCase()
-
-    if (!trimmedName) next.regName = 'Enter your full name'
-    if (!trimmedEmail) next.regEmail = 'Enter your college email'
-    else if (!IIITDM_EMAIL_REGEX.test(trimmedEmail))
-      next.regEmail = 'Only official @iiitdm.ac.in email addresses are accepted'
-    if (!regPassword) next.regPassword = 'Create a password'
-    else if (regPassword.length < 8) next.regPassword = 'Password must be at least 8 characters'
-    if (regConfirm !== regPassword) next.regConfirm = 'Passwords do not match'
 
     setErrors(next)
     if (Object.keys(next).length > 0) return
 
     setLoading(true)
     try {
-      const response = await registerStudent(trimmedName, trimmedEmail, regPassword)
-      setOtpEmail(trimmedEmail)
+      const response = await sendLoginOTP(trimmedEmail, name.trim() || undefined)
+      setEmail(trimmedEmail)
       setOtp('')
       setCooldown(60)
-      setSuccessMsg(response.message || 'OTP sent successfully. Please check your college email.')
-      setMode('verify')
+      setSuccessMsg(response.message || 'OTP sent to your college email.')
+      setStep('otp')
     } catch (error) {
-      setAuthError(getApiErrorMessage(error, 'Unable to register. Please try again.'))
+      if (axios.isAxiosError(error) && error.response?.data?.requiresName) {
+        setRequiresName(true)
+        setErrors({ name: 'Enter your full name to continue' })
+        setAuthError(error.response.data.message || 'New account detected. Please enter your full name.')
+      } else if (axios.isAxiosError(error) && typeof error.response?.data?.retryAfterSeconds === 'number') {
+        setCooldown(error.response.data.retryAfterSeconds)
+        setAuthError(getApiErrorMessage(error, 'Please wait before requesting a new OTP.'))
+      } else {
+        setAuthError(getApiErrorMessage(error, 'Unable to send OTP. Please try again.'))
+      }
     } finally {
       setLoading(false)
     }
@@ -138,20 +96,18 @@ export function Login({
     setSuccessMsg(null)
     const trimmedOtp = otp.trim()
     const next: Record<string, string> = {}
-    if (!otpEmail) next.otpEmail = 'Missing email address. Please register again.'
-    if (!trimmedOtp) next.otp = 'Enter the verification OTP sent to your email'
-    else if (!/^\d{4,8}$/.test(trimmedOtp)) next.otp = 'Enter a valid numeric OTP'
+
+    if (!trimmedOtp) next.otp = 'Enter the 6-digit OTP sent to your email'
+    else if (!/^\d{6}$/.test(trimmedOtp)) next.otp = 'OTP must be a 6-digit number'
+
     setErrors(next)
     if (Object.keys(next).length > 0) return
 
     setLoading(true)
     try {
-      const response = await verifyStudentOTP(otpEmail, trimmedOtp)
-      setEmail(response.user.email)
-      setPassword('')
-      setMode('login')
-      setSuccessMsg(response.message || 'Email verified successfully. You can now sign in.')
-      setOtp('')
+      const response = await verifyStudentOTP(email, trimmedOtp, remember)
+      saveSession(response.token, response.user, remember)
+      onSignIn(response.user)
     } catch (error) {
       setAuthError(getApiErrorMessage(error, 'OTP verification failed. Please try again.'))
     } finally {
@@ -160,15 +116,19 @@ export function Login({
   }
 
   const handleResendOtp = async () => {
-    if (cooldown > 0 || !regName.trim() || !otpEmail || !regPassword) return
+    if (cooldown > 0 || loading) return
     setAuthError(null)
     setSuccessMsg(null)
     setLoading(true)
     try {
-      const response = await registerStudent(regName.trim(), otpEmail, regPassword)
+      const response = await sendLoginOTP(email, name.trim() || undefined)
       setCooldown(60)
+      setOtp('')
       setSuccessMsg(response.message || 'A new OTP has been sent to your college email.')
     } catch (error) {
+      if (axios.isAxiosError(error) && typeof error.response?.data?.retryAfterSeconds === 'number') {
+        setCooldown(error.response.data.retryAfterSeconds)
+      }
       setAuthError(getApiErrorMessage(error, 'Unable to resend OTP. Please wait and try again.'))
     } finally {
       setLoading(false)
@@ -177,35 +137,35 @@ export function Login({
 
   return (
     <div className="flex min-h-screen flex-col bg-ink">
-      <header className="flex h-16 items-center justify-between border-b border-line-2 px-5 sm:px-8">
+      <header className="flex h-16 items-center justify-between border-b border-line bg-side px-5 sm:px-8">
         <Logo />
-        <span className="text-xs tracking-wide text-fg-3">Student Portal</span>
+        <span className="text-xs tracking-wide text-fg-3">Attendance Portal · Secure Login</span>
       </header>
 
       <div className="grid flex-1 lg:grid-cols-[1.1fr_1fr]">
         {/* Branding */}
-        <section className="grid-lines relative hidden overflow-hidden border-r border-line-2 bg-sunken lg:flex">
-          <div className="pointer-events-none absolute -right-40 -bottom-40 size-[520px] rounded-full border border-line-2" />
-          <div className="pointer-events-none absolute -right-20 -bottom-20 size-[360px] rounded-full border border-line-2" />
+        <section className="grid-lines relative hidden overflow-hidden border-r border-line bg-side lg:flex">
+          <div className="pointer-events-none absolute -right-40 -bottom-40 size-[520px] rounded-full border border-line/70" />
+          <div className="pointer-events-none absolute -right-20 -bottom-20 size-[360px] rounded-full border border-accent/20" />
           <div className="relative flex w-full flex-col justify-between p-12 xl:p-16">
             <div className="text-xs font-medium tracking-[0.2em] text-fg-3 uppercase">
-              Indian Institute of Information Technology, Design and Manufacturing
+              Smart Student Attendance Management
             </div>
             <div className="max-w-xl">
-              <h1 className="text-5xl leading-[1.05] font-semibold tracking-tight text-fg xl:text-6xl">
-                IIITDM
+              <h1 className="text-5xl leading-[1.05] font-semibold tracking-tight text-fg-strong xl:text-6xl">
+                Attendance
                 <br />
-                Attendance System
+                Portal
               </h1>
               <p className="mt-6 max-w-md text-lg leading-relaxed text-fg-2">
-                Manage your classes, track your attendance and stay updated with your academic schedule.
+                Smart Attendance. Better Academic Planning.
               </p>
             </div>
             <div className="flex gap-10 text-sm text-fg-3">
               {[
-                ['01', "Today's classes"],
-                ['02', 'Analytics & safe bunks'],
-                ['03', 'Mess menu'],
+                ['01', 'OTP-only sign in'],
+                ['02', 'Pending reminders'],
+                ['03', 'Safe bunk analytics'],
               ].map(([n, t]) => (
                 <div key={n}>
                   <div className="text-xs text-fg-4 tabular">{n}</div>
@@ -220,243 +180,96 @@ export function Login({
         <section className="flex items-center justify-center px-5 py-12 sm:px-8">
           <div className="w-full max-w-[420px]">
             <div className="mb-8 lg:hidden">
-              <h1 className="text-3xl font-semibold tracking-tight text-fg">IIITDM Attendance System</h1>
+              <h1 className="text-3xl font-semibold tracking-tight text-fg-strong">Attendance Portal</h1>
               <p className="mt-2 text-sm text-fg-3">
-                Manage your classes, track your attendance and stay updated with your academic schedule.
+                Smart Attendance. Better Academic Planning.
               </p>
             </div>
 
-            {mode !== 'verify' && (
-              <Segmented<'login' | 'register'>
-                value={mode}
-                onChange={switchMode}
-                className="mb-6 grid w-full grid-cols-2"
-                options={[
-                  { value: 'login', label: 'Sign In' },
-                  { value: 'register', label: 'Register' },
-                ]}
-              />
-            )}
-
-            {mode === 'login' && (
+            {step === 'email' ? (
               <>
-                <h2 className="text-2xl font-semibold tracking-tight text-fg">Sign In</h2>
-                <p className="mt-1.5 text-sm text-fg-3">Use your official @iiitdm.ac.in credentials to continue.</p>
+                <h2 className="text-2xl font-semibold tracking-tight text-fg-strong">Sign In with OTP</h2>
+                <p className="mt-1.5 text-sm text-fg-3">
+                  Enter your official <span className="font-medium text-accent">@iiitdm.ac.in</span> email address. A fresh OTP is
+                  required for every login.
+                </p>
 
-                <form onSubmit={handleLogin} className="mt-7 space-y-5" noValidate>
+                <form onSubmit={handleSendOtp} className="mt-7 space-y-5" noValidate>
                   {(authError || sessionMessage) && (
                     <div
                       role="alert"
-                      className="flex gap-2.5 rounded-lg border border-fg-4 bg-card-2 p-3 text-xs leading-relaxed text-fg"
+                      className="flex gap-2.5 rounded-lg border border-absent/50 bg-absent/10 p-3 text-xs leading-relaxed text-absent"
                     >
-                      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-fg" />
+                      <TriangleAlert className="mt-0.5 size-4 shrink-0" />
                       <span>{authError || sessionMessage}</span>
-                    </div>
-                  )}
-                  {successMsg && !authError && (
-                    <div
-                      role="status"
-                      className="flex gap-2.5 rounded-lg border border-fg bg-card-2 p-3 text-xs leading-relaxed text-fg"
-                    >
-                      <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-fg" />
-                      <span>{successMsg}</span>
                     </div>
                   )}
 
                   <div>
-                    <Label htmlFor="email">College Email</Label>
+                    <Label htmlFor="email">Official College Email</Label>
                     <Input
                       id="email"
                       type="email"
-                      placeholder="e.g. cs22b1045@iiitdm.ac.in"
+                      placeholder="name@iiitdm.ac.in"
                       autoComplete="email"
                       icon={<Mail className="size-4" />}
                       value={email}
                       invalid={!!errors.email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => {
+                        setEmail(e.target.value)
+                        if (requiresName) setRequiresName(false)
+                      }}
                       disabled={loading}
                     />
                     {errors.email && <p className="mt-1.5 text-xs text-fg-2">{errors.email}</p>}
                   </div>
-                  <div>
-                    <Label htmlFor="password">Password</Label>
-                    <Input
-                      id="password"
-                      type={show ? 'text' : 'password'}
-                      placeholder="Enter your password"
-                      autoComplete="current-password"
-                      icon={<Lock className="size-4" />}
-                      value={password}
-                      invalid={!!errors.password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      disabled={loading}
-                      trailing={
-                        <button
-                          type="button"
-                          onClick={() => setShow((s) => !s)}
-                          className="text-fg-3 hover:text-fg"
-                          aria-label={show ? 'Hide password' : 'Show password'}
-                        >
-                          {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                        </button>
-                      }
-                    />
-                    {errors.password && <p className="mt-1.5 text-xs text-fg-2">{errors.password}</p>}
-                  </div>
 
-                  <div className="flex items-center justify-between">
-                    <label className="flex cursor-pointer items-center gap-2.5 text-sm text-fg-2 select-none">
-                      <input
-                        type="checkbox"
-                        checked={remember}
-                        onChange={(e) => setRemember(e.target.checked)}
-                        className="peer sr-only"
+                  {requiresName && (
+                    <div>
+                      <Label htmlFor="name">Full Name</Label>
+                      <Input
+                        id="name"
+                        type="text"
+                        placeholder="Enter your full name"
+                        autoComplete="name"
+                        icon={<UserRound className="size-4" />}
+                        value={name}
+                        invalid={!!errors.name}
+                        onChange={(e) => setName(e.target.value)}
+                        disabled={loading}
                       />
-                      <span
-                        className={cx(
-                          'inline-flex size-[18px] items-center justify-center rounded border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-fg/60',
-                          remember ? 'border-fg bg-raised' : 'border-line bg-field',
-                        )}
-                      >
-                        {remember && (
-                          <svg viewBox="0 0 12 12" className="size-3" aria-hidden>
-                            <path
-                              d="M2.5 6.2 5 8.5l4.5-5"
-                              fill="none"
-                              stroke="#fff"
-                              strokeWidth="1.8"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                          </svg>
-                        )}
-                      </span>
-                      Remember me
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setForgot((f) => !f)}
-                      className="text-sm font-medium text-fg underline-offset-4 hover:underline"
-                    >
-                      Forgot password?
-                    </button>
-                  </div>
-
-                  {forgot && (
-                    <div className="flex gap-2.5 rounded-lg border border-line bg-card-2 p-3 text-xs leading-relaxed text-fg-2">
-                      <Info className="mt-0.5 size-4 shrink-0 text-fg" />
-                      Password resets are not enabled in this backend. Contact the institute IT cell with your roll
-                      number if you need assistance.
+                      {errors.name && <p className="mt-1.5 text-xs text-fg-2">{errors.name}</p>}
                     </div>
                   )}
 
-                  <Button type="submit" variant="primary" size="lg" className="w-full" disabled={loading}>
-                    {loading ? (
-                      <>
-                        <LoaderCircle className="size-4 animate-spin" /> Signing In…
-                      </>
-                    ) : (
-                      <>
-                        Sign In <ArrowRight className="size-4" />
-                      </>
-                    )}
-                  </Button>
-                </form>
-              </>
-            )}
-
-            {mode === 'register' && (
-              <>
-                <h2 className="text-2xl font-semibold tracking-tight text-fg">Create Account</h2>
-                <p className="mt-1.5 text-sm text-fg-3">
-                  Register with your official <span className="text-fg">@iiitdm.ac.in</span> college email. We will
-                  send a one-time verification code.
-                </p>
-
-                <form onSubmit={handleRegister} className="mt-7 space-y-4" noValidate>
-                  {authError && (
-                    <div
-                      role="alert"
-                      className="flex gap-2.5 rounded-lg border border-fg-4 bg-card-2 p-3 text-xs leading-relaxed text-fg"
+                  <label className="flex cursor-pointer items-center gap-2.5 text-sm text-fg-2 select-none">
+                    <input
+                      type="checkbox"
+                      checked={remember}
+                      onChange={(e) => setRemember(e.target.checked)}
+                      className="peer sr-only"
+                    />
+                    <span
+                      className={cx(
+                        'inline-flex size-[18px] items-center justify-center rounded border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-accent/60',
+                        remember ? 'border-accent bg-accent' : 'border-line bg-field',
+                      )}
                     >
-                      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-fg" />
-                      <span>{authError}</span>
-                    </div>
-                  )}
-
-                  <div>
-                    <Label htmlFor="reg-name">Full Name</Label>
-                    <Input
-                      id="reg-name"
-                      type="text"
-                      placeholder="Enter your full name"
-                      autoComplete="name"
-                      icon={<UserRound className="size-4" />}
-                      value={regName}
-                      invalid={!!errors.regName}
-                      onChange={(e) => setRegName(e.target.value)}
-                      disabled={loading}
-                    />
-                    {errors.regName && <p className="mt-1.5 text-xs text-fg-2">{errors.regName}</p>}
-                  </div>
-
-                  <div>
-                    <Label htmlFor="reg-email">IIITDM College Email</Label>
-                    <Input
-                      id="reg-email"
-                      type="email"
-                      placeholder="e.g. cs24b1032@iiitdm.ac.in"
-                      autoComplete="email"
-                      icon={<Mail className="size-4" />}
-                      value={regEmail}
-                      invalid={!!errors.regEmail}
-                      onChange={(e) => setRegEmail(e.target.value)}
-                      disabled={loading}
-                    />
-                    {errors.regEmail && <p className="mt-1.5 text-xs text-fg-2">{errors.regEmail}</p>}
-                  </div>
-
-                  <div>
-                    <Label htmlFor="reg-password">Password</Label>
-                    <Input
-                      id="reg-password"
-                      type={regShow ? 'text' : 'password'}
-                      placeholder="At least 8 characters"
-                      autoComplete="new-password"
-                      icon={<Lock className="size-4" />}
-                      value={regPassword}
-                      invalid={!!errors.regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      disabled={loading}
-                      trailing={
-                        <button
-                          type="button"
-                          onClick={() => setRegShow((s) => !s)}
-                          className="text-fg-3 hover:text-fg"
-                          aria-label={regShow ? 'Hide password' : 'Show password'}
-                        >
-                          {regShow ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                        </button>
-                      }
-                    />
-                    {errors.regPassword && <p className="mt-1.5 text-xs text-fg-2">{errors.regPassword}</p>}
-                  </div>
-
-                  <div>
-                    <Label htmlFor="reg-confirm">Confirm Password</Label>
-                    <Input
-                      id="reg-confirm"
-                      type={regShow ? 'text' : 'password'}
-                      placeholder="Re-enter your password"
-                      autoComplete="new-password"
-                      icon={<Lock className="size-4" />}
-                      value={regConfirm}
-                      invalid={!!errors.regConfirm}
-                      onChange={(e) => setRegConfirm(e.target.value)}
-                      disabled={loading}
-                    />
-                    {errors.regConfirm && <p className="mt-1.5 text-xs text-fg-2">{errors.regConfirm}</p>}
-                  </div>
+                      {remember && (
+                        <svg viewBox="0 0 12 12" className="size-3" aria-hidden>
+                          <path
+                            d="M2.5 6.2 5 8.5l4.5-5"
+                            fill="none"
+                            stroke="#ffffff"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      )}
+                    </span>
+                    Keep me signed in for 7 days
+                  </label>
 
                   <Button type="submit" variant="primary" size="lg" className="w-full" disabled={loading}>
                     {loading ? (
@@ -465,26 +278,30 @@ export function Login({
                       </>
                     ) : (
                       <>
-                        Send Verification OTP <ArrowRight className="size-4" />
+                        Send OTP <ArrowRight className="size-4" />
                       </>
                     )}
                   </Button>
                 </form>
               </>
-            )}
-
-            {mode === 'verify' && (
+            ) : (
               <>
                 <button
                   type="button"
-                  onClick={() => switchMode('register')}
+                  onClick={() => {
+                    setStep('email')
+                    setOtp('')
+                    setAuthError(null)
+                    setSuccessMsg(null)
+                    setErrors({})
+                  }}
                   className="mb-4 inline-flex items-center gap-1.5 text-xs text-fg-3 hover:text-fg"
                 >
-                  <ArrowLeft className="size-3.5" /> Back to registration
+                  <ArrowLeft className="size-3.5" /> Use a different email
                 </button>
-                <h2 className="text-2xl font-semibold tracking-tight text-fg">Verify Email OTP</h2>
+                <h2 className="text-2xl font-semibold tracking-tight text-fg-strong">Enter Verification OTP</h2>
                 <p className="mt-1.5 text-sm text-fg-3">
-                  Enter the OTP sent to <span className="font-medium text-fg">{otpEmail}</span>. The code expires in 5
+                  We sent a 6-digit code to <span className="font-medium text-fg">{email}</span>. It expires in 5
                   minutes.
                 </p>
 
@@ -492,34 +309,34 @@ export function Login({
                   {authError && (
                     <div
                       role="alert"
-                      className="flex gap-2.5 rounded-lg border border-fg-4 bg-card-2 p-3 text-xs leading-relaxed text-fg"
+                      className="flex gap-2.5 rounded-lg border border-absent/50 bg-absent/10 p-3 text-xs leading-relaxed text-absent"
                     >
-                      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-fg" />
+                      <TriangleAlert className="mt-0.5 size-4 shrink-0" />
                       <span>{authError}</span>
                     </div>
                   )}
                   {successMsg && !authError && (
                     <div
                       role="status"
-                      className="flex gap-2.5 rounded-lg border border-fg bg-card-2 p-3 text-xs leading-relaxed text-fg"
+                      className="flex gap-2.5 rounded-lg border border-present/50 bg-present/10 p-3 text-xs leading-relaxed text-present"
                     >
-                      <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-fg" />
+                      <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
                       <span>{successMsg}</span>
                     </div>
                   )}
 
                   <div>
-                    <Label htmlFor="otp">Verification OTP</Label>
+                    <Label htmlFor="otp">6-Digit OTP</Label>
                     <Input
                       id="otp"
                       type="text"
                       inputMode="numeric"
                       autoComplete="one-time-code"
-                      placeholder="Enter 6-digit OTP"
+                      placeholder="123456"
                       icon={<KeyRound className="size-4" />}
                       value={otp}
                       invalid={!!errors.otp}
-                      onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                      onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       disabled={loading}
                     />
                     {errors.otp && <p className="mt-1.5 text-xs text-fg-2">{errors.otp}</p>}
@@ -532,7 +349,7 @@ export function Login({
                       </>
                     ) : (
                       <>
-                        Verify & Complete Registration <ArrowRight className="size-4" />
+                        Verify & Sign In <ArrowRight className="size-4" />
                       </>
                     )}
                   </Button>
@@ -541,9 +358,9 @@ export function Login({
                     <span>Didn&apos;t receive the code?</span>
                     <button
                       type="button"
-                      onClick={handleResendOtp}
-                      disabled={cooldown > 0 || loading || !regPassword}
-                      className="font-medium text-fg underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:text-fg-4 disabled:no-underline"
+                      onClick={() => void handleResendOtp()}
+                      disabled={cooldown > 0 || loading}
+                      className="font-medium text-accent underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:text-fg-4 disabled:no-underline"
                     >
                       {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend OTP'}
                     </button>
@@ -552,7 +369,7 @@ export function Login({
               </>
             )}
 
-            <p className="mt-10 text-center text-xs text-fg-4">© IIITDM · Academic Section</p>
+            <p className="mt-10 text-center text-xs text-fg-4">© Attendance Portal</p>
           </div>
         </section>
       </div>

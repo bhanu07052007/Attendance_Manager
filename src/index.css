@@ -5,33 +5,44 @@
   --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, monospace;
 
-  /* Backgrounds */
-  --color-ink: #000000;
-  --color-sunken: #0a0a0a;
-  --color-side: #111111;
-  --color-card: #181818;
-  --color-card-2: #222222;
-  --color-raised: #292929;
-  --color-field: #252525;
-  --color-hover: #303030;
+  /* Backgrounds (Refined charcoal dark theme) */
+  --color-ink: #181a20;
+  --color-sunken: #181a20;
+  --color-side: #20232b;
+  --color-card: #252933;
+  --color-card-2: #2d323d;
+  --color-raised: #333946;
+  --color-field: #20232b;
+  --color-hover: #363c4a;
 
-  /* Text */
-  --color-fg: #ffffff;
-  --color-fg-2: #e0e0e0;
-  --color-fg-3: #bdbdbd;
-  --color-fg-4: #888888;
+  /* Text hierarchy */
+  --color-fg-strong: #ffffff;
+  --color-fg: #f1f3f5;
+  --color-fg-2: #d1d6df;
+  --color-fg-3: #b0b7c3;
+  --color-fg-4: #858d9b;
 
   /* Borders */
-  --color-line: #383838;
-  --color-line-2: #292929;
+  --color-line: #3a404d;
+  --color-line-2: #313642;
+
+  /* Primary accent */
+  --color-accent: #6366f1;
+  --color-accent-hover: #7578f5;
+  --color-accent-active: #5255e0;
+
+  /* Semantic colours */
+  --color-present: #22c55e;
+  --color-absent: #ef4444;
+  --color-cancelled: #f97316;
 
   /* Progress tones */
-  --color-tone-good: #ffffff;
-  --color-tone-near: #bdbdbd;
-  --color-tone-low: #5e5e5e;
-  --color-track: #2c2c2c;
+  --color-tone-good: #22c55e;
+  --color-tone-near: #f59e0b;
+  --color-tone-low: #ef4444;
+  --color-track: #343a47;
 
-  --shadow-card: 0 1px 0 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px -16px rgb(0 0 0 / 0.9);
+  --shadow-card: 0 1px 0 0 rgb(255 255 255 / 0.04) inset, 0 12px 28px -14px rgb(0 0 0 / 0.45);
 }
 
 @layer base {
@@ -47,17 +58,18 @@
     font-feature-settings: 'ss01', 'cv11';
   }
   ::selection {
-    background: #ffffff;
-    color: #000000;
+    background: #6366f1;
+    color: #ffffff;
   }
-  input[type='date']::-webkit-calendar-picker-indicator {
-    filter: invert(1);
-    opacity: 0.7;
+  input[type='date']::-webkit-calendar-picker-indicator,
+  input[type='time']::-webkit-calendar-picker-indicator {
+    filter: invert(0.85);
+    opacity: 0.8;
     cursor: pointer;
   }
   * {
     scrollbar-width: thin;
-    scrollbar-color: #383838 transparent;
+    scrollbar-color: #3a404d transparent;
   }
 }
 
@@ -68,14 +80,14 @@
   .hatch {
     background-image: repeating-linear-gradient(
       135deg,
-      #1c1c1c 0 6px,
-      #242424 6px 12px
+      #252933 0 6px,
+      #2d323d 6px 12px
     );
   }
   .grid-lines {
     background-image:
-      linear-gradient(to right, rgb(255 255 255 / 0.045) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(255 255 255 / 0.045) 1px, transparent 1px);
+      linear-gradient(to right, rgb(241 243 245 / 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(241 243 245 / 0.045) 1px, transparent 1px);
     background-size: 48px 48px;
   }
 }

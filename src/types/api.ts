@@ -6,18 +6,27 @@ export interface AuthUser {
   isEmailVerified?: boolean
 }
 
-export interface LoginResponse {
-  message: string
-  token: string
-  user: AuthUser
-}
-
-export interface RegisterResponse {
+export interface SendOtpResponse {
+  success: boolean
+  isNewUser?: boolean
+  requiresName?: boolean
+  retryAfterSeconds?: number
   message: string
 }
 
 export interface VerifyOtpResponse {
+  success: boolean
   message: string
+  token: string
+  expiresAt?: string
+  rememberMe?: boolean
+  user: AuthUser
+}
+
+export interface SessionInfoResponse {
+  success: boolean
+  rememberMe: boolean
+  expiresAt: string | null
   user: AuthUser
 }
 
@@ -29,6 +38,8 @@ export type Weekday =
   | 'Friday'
   | 'Saturday'
   | 'Sunday'
+
+export type ClassType = 'REGULAR' | 'EXTRA'
 
 export interface SubjectDoc {
   _id: string
@@ -83,6 +94,32 @@ export interface TimetableResponse {
   data: TimetableEntry
 }
 
+export interface ExtraClassDoc {
+  _id: string
+  student: string
+  subject: TimetableSubjectRef | string | null
+  date: string
+  startTime: string
+  endTime: string
+  classroom?: string
+  classType: 'EXTRA'
+  isCancelled: boolean
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface ExtraClassListResponse {
+  success: boolean
+  count: number
+  data: ExtraClassDoc[]
+}
+
+export interface ExtraClassResponse {
+  success: boolean
+  message: string
+  data: ExtraClassDoc
+}
+
 export interface AttendanceSettings {
   requiredPercentage: number
   safetyMargin: number
@@ -109,9 +146,11 @@ export interface AttendanceSettingsResponse {
 export interface SubjectAttendanceAnalytics {
   subjectId: string
   subjectName: string
+  subjectCode?: string
   totalConducted: number
   attended: number
   absent: number
+  cancelled?: number
   currentPercentage: number
   requiredPercentage: number
   safeTarget: number
@@ -123,9 +162,21 @@ export interface SubjectAttendanceAnalytics {
   canReachSafeTarget: boolean
 }
 
+export interface OverallSummary {
+  conducted: number
+  attended: number
+  absent: number
+  cancelled?: number
+  remaining: number
+  pct: number
+  requiredPercentage: number
+  safeTarget: number
+}
+
 export interface AttendanceAnalyticsResponse {
   success: boolean
   settings: AttendanceSettings
+  overall?: OverallSummary
   data: SubjectAttendanceAnalytics[]
 }
 
@@ -143,13 +194,25 @@ export interface BackendTimetableRef {
   classroom?: string
 }
 
-export type BackendAttendanceStatus = 'Present' | 'Absent'
+export interface BackendExtraClassRef {
+  _id: string
+  date: string
+  startTime: string
+  endTime: string
+  classroom?: string
+  isCancelled?: boolean
+  classType?: 'EXTRA'
+}
+
+export type BackendAttendanceStatus = 'Present' | 'Absent' | 'Cancelled'
 
 export interface BackendAttendanceRecord {
   _id: string
   student: string
   subject: BackendSubjectRef | string | null
+  classType?: ClassType
   timetable: BackendTimetableRef | string | null
+  extraClass?: BackendExtraClassRef | string | null
   date: string
   status: BackendAttendanceStatus
   createdAt?: string
@@ -166,28 +229,29 @@ export interface AttendanceMutationResponse {
   attendance?: BackendAttendanceRecord
 }
 
-export interface OverallSummary {
-  conducted: number
-  attended: number
-  absent: number
-  remaining: number
-  pct: number
-  requiredPercentage: number
-  safeTarget: number
+export interface PendingAttendanceItem {
+  occurrenceId: string
+  classType: ClassType
+  timetableId: string | null
+  extraClassId: string | null
+  subject: BackendSubjectRef
+  date: string
+  day: Weekday
+  startTime: string
+  endTime: string
+  classroom?: string
 }
 
-export interface MessDayPayload {
-  day: string
-  breakfast?: string | string[]
-  lunch?: string | string[]
-  snacks?: string | string[]
-  dinner?: string | string[]
+export interface PendingAttendanceGroup {
+  date: string
+  day: Weekday
+  classes: PendingAttendanceItem[]
 }
 
-export interface MessMenuResponse {
+export interface PendingAttendanceResponse {
   success: boolean
-  message?: string
-  data: {
-    week?: MessDayPayload[]
-  }
+  today: string
+  count: number
+  pending: PendingAttendanceItem[]
+  groupedByDate: PendingAttendanceGroup[]
 }

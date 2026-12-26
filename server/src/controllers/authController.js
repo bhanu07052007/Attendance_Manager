@@ -1,8 +1,8 @@
-
-import User from "../models/User.js";
-import bcrypt from "bcryptjs";
+import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
+import User from "../models/User.js";
 import OTPVerification from "../models/OTPVerification.js";
+import Session from "../models/Session.js";
 
 import {
     generateOTP,
@@ -11,62 +11,59 @@ import {
 } from "../utils/otpUtils.js";
 
 import sendOTPEmail from "../utils/sendOTPEmail.js";
+
 const OTP_EXPIRY_MS = 5 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
+
+// Session policy:
+// - Remember Me CHECKED: 7 days exact (localStorage + 7d JWT + 7d server session)
+// - Remember Me UNCHECKED: 12 hours max (sessionStorage + 12h JWT + 12h server session)
+const REMEMBER_ME_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_DURATION_MS = 12 * 60 * 60 * 1000;
+
+// Accept any valid local part ending strictly with @iiitdm.ac.in
 const IIITDM_EMAIL_REGEX = /^[^\s@]+@iiitdm\.ac\.in$/;
 
+const normalizeCollegeEmail = (email) => email.trim().toLowerCase();
+
 // ==========================================
-// 1. STUDENT REGISTRATION
+// 1. SEND LOGIN / REGISTRATION OTP
 // ==========================================
 
-export const registerStudent = async (req, res) => {
+export const sendLoginOTP = async (req, res) => {
     try {
-        const { name, email, password } = req.body ?? {};
+        const { email, name } = req.body ?? {};
 
-        // 1. Validate input
-        if (
-            typeof name !== "string" ||
-            typeof email !== "string" ||
-            typeof password !== "string" ||
-            !name.trim() ||
-            !email.trim() ||
-            !password
-        ) {
+        if (typeof email !== "string" || !email.trim()) {
             return res.status(400).json({
-                message: "All fields are required"
+                success: false,
+                message: "College email is required"
             });
         }
 
-        // 2. Normalize email
-        const normalizedEmail = email.trim().toLowerCase();
+        const normalizedEmail = normalizeCollegeEmail(email);
 
-        // 3. Validate college email
         if (!IIITDM_EMAIL_REGEX.test(normalizedEmail)) {
             return res.status(400).json({
-                message: "Please use your IIITDM college email"
+                success: false,
+                message: "Only official @iiitdm.ac.in email addresses are accepted"
             });
         }
 
-        // 4. Validate password
-        if (password.length < 8) {
+        const existingUser = await User.findOne({ email: normalizedEmail });
+        const isNewUser = !existingUser;
+        const providedName = typeof name === "string" ? name.trim() : "";
+
+        if (isNewUser && !providedName) {
             return res.status(400).json({
-                message: "Password must contain at least 8 characters"
+                success: false,
+                requiresName: true,
+                message: "New account detected. Please enter your full name to receive your OTP."
             });
         }
 
-        // 5. Check existing user
-        const existingUser = await User.findOne({
-            email: normalizedEmail
-        });
-
-        if (existingUser) {
-            return res.status(409).json({
-                message: "Email already registered"
-            });
-        }
-
-        // 6. Rate-limit OTP resends for active verification records
+        // Enforce 60-second resend cooldown for active verification records
         const existingVerification = await OTPVerification.findOne({
             email: normalizedEmail
         });
@@ -76,30 +73,26 @@ export const registerStudent = async (req, res) => {
             existingVerification.expiresAt > new Date() &&
             Date.now() - existingVerification.updatedAt.getTime() < OTP_RESEND_COOLDOWN_MS
         ) {
+            const retryAfterSeconds = Math.ceil(
+                (OTP_RESEND_COOLDOWN_MS - (Date.now() - existingVerification.updatedAt.getTime())) / 1000
+            );
+            res.setHeader("Retry-After", String(retryAfterSeconds));
             return res.status(429).json({
-                message: "Please wait before requesting a new OTP"
+                success: false,
+                retryAfterSeconds,
+                message: `Please wait ${retryAfterSeconds} seconds before requesting a new OTP`
             });
         }
 
-        // 7. Generate OTP
         const otp = generateOTP();
-
-        // 8. Hash OTP
         const otpHash = hashOTP(otp);
-
-        // 9. Hash password
-        const hashedPassword = await bcrypt.hash(password, 12);
-
-        // 10. Set expiration (5 minutes)
         const expiresAt = new Date(Date.now() + OTP_EXPIRY_MS);
 
-        // 11. Store temporary verification details
         await OTPVerification.findOneAndUpdate(
             { email: normalizedEmail },
             {
-                name: name.trim(),
+                name: existingUser ? existingUser.name : providedName,
                 email: normalizedEmail,
-                password: hashedPassword,
                 otpHash,
                 expiresAt,
                 attempts: 0
@@ -112,7 +105,6 @@ export const registerStudent = async (req, res) => {
             }
         );
 
-        // 12. Send OTP email
         try {
             await sendOTPEmail(normalizedEmail, otp);
         } catch (emailError) {
@@ -124,28 +116,35 @@ export const registerStudent = async (req, res) => {
             console.error("Email Error:", emailError);
 
             return res.status(500).json({
+                success: false,
                 message: "Unable to send verification email"
             });
         }
 
         return res.status(200).json({
-            message: "OTP sent successfully. Please verify your email."
+            success: true,
+            isNewUser,
+            message: "OTP sent successfully. Please check your college email."
         });
 
     } catch (error) {
-        console.error("Registration Error:", error);
+        console.error("Send OTP Error:", error);
 
         return res.status(500).json({
+            success: false,
             message: "Internal server error"
         });
     }
 };
 
+// ==========================================
+// 2. VERIFY OTP & CREATE SERVER SESSION + JWT
+// ==========================================
+
 export const verifyStudentOTP = async (req, res) => {
     try {
-        const { email, otp } = req.body ?? {};
+        const { email, otp, rememberMe } = req.body ?? {};
 
-        // 1. Validate input
         if (
             typeof email !== "string" ||
             typeof otp !== "string" ||
@@ -153,47 +152,51 @@ export const verifyStudentOTP = async (req, res) => {
             !otp.trim()
         ) {
             return res.status(400).json({
+                success: false,
                 message: "Email and OTP are required"
             });
         }
 
-        const normalizedEmail = email.trim().toLowerCase();
+        const normalizedEmail = normalizeCollegeEmail(email);
+
+        if (!IIITDM_EMAIL_REGEX.test(normalizedEmail)) {
+            return res.status(400).json({
+                success: false,
+                message: "Only official @iiitdm.ac.in email addresses are accepted"
+            });
+        }
+
         const trimmedOtp = otp.trim();
 
-        // 2. Find temporary verification record
         const verification = await OTPVerification.findOne({
             email: normalizedEmail
         });
 
         if (!verification) {
             return res.status(404).json({
-                message: "OTP not found or expired. Please register again."
+                success: false,
+                message: "OTP not found or expired. Please request a new OTP."
             });
         }
 
-        // 3. Check expiration explicitly (independent of MongoDB TTL deletion)
         if (verification.expiresAt <= new Date()) {
-            await OTPVerification.deleteOne({
-                _id: verification._id
-            });
+            await OTPVerification.deleteOne({ _id: verification._id });
 
             return res.status(400).json({
-                message: "OTP has expired. Please request a new one."
+                success: false,
+                message: "OTP has expired. Please request a new OTP."
             });
         }
 
-        // 4. Limit incorrect attempts
         if (verification.attempts >= MAX_OTP_ATTEMPTS) {
-            await OTPVerification.deleteOne({
-                _id: verification._id
-            });
+            await OTPVerification.deleteOne({ _id: verification._id });
 
             return res.status(429).json({
-                message: "Too many incorrect attempts. Please register again."
+                success: false,
+                message: "Too many incorrect attempts. Please request a new OTP."
             });
         }
 
-        // 5. Verify OTP using timing-safe comparison
         const isValidOTP = verifyOTP(trimmedOtp, verification.otpHash);
 
         if (!isValidOTP) {
@@ -209,21 +212,26 @@ export const verifyStudentOTP = async (req, res) => {
             );
 
             if (updated && updated.attempts >= MAX_OTP_ATTEMPTS) {
-                await OTPVerification.deleteOne({
-                    _id: verification._id
-                });
+                await OTPVerification.deleteOne({ _id: verification._id });
 
                 return res.status(429).json({
-                    message: "Too many incorrect attempts. Please register again."
+                    success: false,
+                    message: "Too many incorrect attempts. Please request a new OTP."
                 });
             }
 
+            const remainingAttempts = updated
+                ? Math.max(0, MAX_OTP_ATTEMPTS - updated.attempts)
+                : 0;
+
             return res.status(400).json({
-                message: "Invalid OTP"
+                success: false,
+                remainingAttempts,
+                message: `Invalid OTP. ${remainingAttempts} ${remainingAttempts === 1 ? "attempt" : "attempts"} remaining.`
             });
         }
 
-        // 6. Atomically consume the OTP record to prevent reuse and concurrent verification races
+        // Atomically consume the OTP record so it cannot be reused
         const consumedVerification = await OTPVerification.findOneAndDelete({
             _id: verification._id,
             otpHash: verification.otpHash,
@@ -232,145 +240,153 @@ export const verifyStudentOTP = async (req, res) => {
         });
 
         if (!consumedVerification) {
-            const existingUser = await User.findOne({
-                email: normalizedEmail
-            });
-
-            if (existingUser) {
-                return res.status(409).json({
-                    message: "Email already registered"
-                });
-            }
-
             return res.status(404).json({
-                message: "OTP not found or expired. Please register again."
+                success: false,
+                message: "OTP not found or expired. Please request a new OTP."
             });
         }
 
-        // 7. Check whether user already exists
-        const existingUser = await User.findOne({
-            email: normalizedEmail
-        });
+        let user = await User.findOne({ email: normalizedEmail });
 
-        if (existingUser) {
-            return res.status(409).json({
-                message: "Email already registered"
+        if (!user) {
+            const fallbackName =
+                consumedVerification.name?.trim() ||
+                normalizedEmail.split("@")[0];
+
+            user = await User.create({
+                name: fallbackName,
+                email: normalizedEmail,
+                role: "student",
+                isEmailVerified: true
             });
+        } else if (!user.isEmailVerified) {
+            user.isEmailVerified = true;
+            await user.save();
         }
 
-        // 8. Create verified user
-        const newUser = await User.create({
-            name: consumedVerification.name,
-            email: consumedVerification.email,
-            password: consumedVerification.password,
-            role: "student",
-            isEmailVerified: true
+        const isPersistent = Boolean(rememberMe);
+        const durationMs = isPersistent ? REMEMBER_ME_DURATION_MS : SESSION_DURATION_MS;
+        const expiresIn = isPersistent ? "7d" : "12h";
+        const jti = crypto.randomUUID();
+        const expiresAt = new Date(Date.now() + durationMs);
+
+        // Track session server-side to support immediate logout revocation & strict expiry
+        await Session.create({
+            jti,
+            student: user._id,
+            rememberMe: isPersistent,
+            expiresAt
         });
 
-        return res.status(201).json({
-            message: "Email verified and student registered successfully",
+        const token = jwt.sign(
+            {
+                id: user._id,
+                role: user.role,
+                jti,
+                rememberMe: isPersistent
+            },
+            process.env.JWT_SECRET,
+            {
+                algorithm: "HS256",
+                expiresIn
+            }
+        );
+
+        return res.status(200).json({
+            success: true,
+            message: "Authentication successful",
+            token,
+            expiresAt: expiresAt.toISOString(),
+            rememberMe: isPersistent,
             user: {
-                id: newUser._id,
-                name: newUser.name,
-                email: newUser.email,
-                role: newUser.role,
-                isEmailVerified: newUser.isEmailVerified
+                id: user._id,
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                isEmailVerified: user.isEmailVerified
             }
         });
 
     } catch (error) {
         if (error?.code === 11000) {
             return res.status(409).json({
-                message: "Email already registered"
+                success: false,
+                message: "Account conflict. Please try verifying again."
             });
         }
 
         console.error("OTP Verification Error:", error);
 
         return res.status(500).json({
+            success: false,
             message: "Internal server error"
         });
     }
 };
 
 // ==========================================
-// 2. STUDENT LOGIN
+// 3. GET CURRENT VERIFIED SESSION
 // ==========================================
 
-export const loginStudent = async (req, res) => {
+export const getCurrentSession = async (req, res) => {
     try {
-        const { email, password } = req.body ?? {};
-
-        // Validate input
-        if (
-            typeof email !== "string" ||
-            typeof password !== "string" ||
-            !email.trim() ||
-            !password
-        ) {
-            return res.status(400).json({
-                message: "Email and password are required"
-            });
-        }
-
-        // Find user
-        const user = await User.findOne({
-            email: email.trim().toLowerCase()
-        });
+        const user = await User.findById(req.user.id).select("-password").lean();
 
         if (!user) {
             return res.status(401).json({
-                message: "Invalid email or password"
+                success: false,
+                message: "User account not found."
             });
         }
 
-        // Compare passwords
-        const isPasswordCorrect = await bcrypt.compare(
-            password,
-            user.password
-        );
-
-        if (!isPasswordCorrect) {
-            return res.status(401).json({
-                message: "Invalid email or password"
-            });
-        }
-
-        // Reject unverified accounts
-        if (!user.isEmailVerified) {
-            return res.status(403).json({
-                message: "Please verify your email before logging in"
-            });
-        }
-
-        // Generate JWT
-        const token = jwt.sign(
-            {
-                id: user._id,
-                role: user.role
-            },
-            process.env.JWT_SECRET,
-            {
-                expiresIn: "1d"
-            }
-        );
-
-        // Return response
         return res.status(200).json({
-            message: "Login successful",
-            token,
+            success: true,
+            rememberMe: Boolean(req.session?.rememberMe),
+            expiresAt: req.session?.expiresAt ? new Date(req.session.expiresAt).toISOString() : null,
             user: {
                 id: user._id,
                 name: user.name,
                 email: user.email,
-                role: user.role
+                role: user.role,
+                isEmailVerified: user.isEmailVerified
             }
         });
-
     } catch (error) {
-        console.error("Login Error:", error);
-
+        console.error("Get Session Error:", error);
         return res.status(500).json({
+            success: false,
+            message: "Internal server error"
+        });
+    }
+};
+
+// ==========================================
+// 4. LOGOUT (IMMEDIATE SERVER-SIDE REVOCATION)
+// ==========================================
+
+export const logoutStudent = async (req, res) => {
+    try {
+        if (req.user?.jti) {
+            await Session.findOneAndUpdate(
+                {
+                    jti: req.user.jti,
+                    student: req.user.id,
+                    revokedAt: null
+                },
+                {
+                    $set: { revokedAt: new Date() }
+                }
+            );
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Logged out successfully. Session revoked."
+        });
+    } catch (error) {
+        console.error("Logout Error:", error);
+        return res.status(500).json({
+            success: false,
             message: "Internal server error"
         });
     }

@@ -9,7 +9,6 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  UtensilsCrossed,
   X,
 } from 'lucide-react'
 import { fmtPct } from '../lib/attendance'
@@ -17,13 +16,12 @@ import { useNow } from '../lib/useNow'
 import type { AuthUser, OverallSummary, SubjectAttendanceAnalytics } from '../types/api'
 import { IconButton, Logo, cx } from './ui'
 
-export type Page = 'dashboard' | 'schedule' | 'calculator' | 'mess' | 'history'
+export type Page = 'dashboard' | 'schedule' | 'calculator' | 'history'
 
 export const NAV: { id: Page; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'schedule', label: 'Subjects & Timetable', icon: BookOpen },
   { id: 'calculator', label: 'Attendance Calculator', icon: Calculator },
-  { id: 'mess', label: 'Mess Menu', icon: UtensilsCrossed },
   { id: 'history', label: 'Absence History', icon: CalendarX2 },
 ]
 
@@ -55,12 +53,14 @@ function firstNameOf(name: string) {
 function Header({
   user,
   shortfalls,
+  pendingCount,
   onNavigate,
   onLogout,
   onMenu,
 }: {
   user: AuthUser
   shortfalls: SubjectAttendanceAnalytics[]
+  pendingCount: number
   onNavigate: (p: Page) => void
   onLogout: () => void
   onMenu: () => void
@@ -74,16 +74,17 @@ function Header({
   useOutside(profRef, () => setProfile(false))
   const initials = initialsOf(user.name)
   const firstName = firstNameOf(user.name)
+  const alertTotal = shortfalls.length + (pendingCount > 0 ? 1 : 0)
 
   return (
-    <header className="sticky top-0 z-40 border-b border-line-2 bg-ink/90 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-line bg-side/90 backdrop-blur-md">
       <div className="flex h-16 items-center gap-4 px-4 sm:px-6">
         <button onClick={() => onNavigate('dashboard')} className="shrink-0" aria-label="Go to dashboard">
           <Logo />
         </button>
         <div className="mx-2 hidden h-8 w-px bg-line-2 md:block" />
         <div className="hidden min-w-0 md:block">
-          <div className="truncate text-sm font-medium text-fg">
+          <div className="truncate text-sm font-medium text-fg-strong">
             {greeting(now.getHours())}, {firstName}
           </div>
           <div className="truncate text-xs text-fg-3">Welcome back to your academic day</div>
@@ -105,27 +106,46 @@ function Header({
           <div ref={bellRef} className="relative">
             <IconButton label="Notifications" onClick={() => setBell((b) => !b)} aria-expanded={bell}>
               <Bell className="size-[18px]" />
-              {shortfalls.length > 0 && (
-                <span className="absolute top-2 right-2 size-2 rounded-full bg-fg ring-2 ring-card" />
+              {alertTotal > 0 && (
+                <span className="absolute top-2 right-2 size-2 rounded-full bg-accent ring-2 ring-card-2" />
               )}
             </IconButton>
             {bell && (
               <div className="absolute right-0 mt-2 w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-line bg-card shadow-card">
                 <div className="flex items-center justify-between border-b border-line-2 px-4 py-3">
-                  <span className="text-sm font-semibold text-fg">Attendance Alerts</span>
-                  <span className="text-xs text-fg-3">{shortfalls.length}</span>
+                  <span className="text-sm font-semibold text-fg-strong">Attendance Alerts</span>
+                  <span className="text-xs text-fg-3">{alertTotal}</span>
                 </div>
-                {shortfalls.length === 0 ? (
+                {alertTotal === 0 ? (
                   <p className="px-4 py-6 text-center text-xs text-fg-3">
-                    No attendance shortfalls detected.
+                    No shortfalls or pending attendance reminders.
                   </p>
                 ) : (
                   <ul className="max-h-80 divide-y divide-line-2 overflow-auto">
+                    {pendingCount > 0 && (
+                      <li>
+                        <button
+                          onClick={() => {
+                            setBell(false)
+                            onNavigate('dashboard')
+                          }}
+                          className="w-full px-4 py-3 text-left hover:bg-card-2"
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-[13px] font-medium text-fg">Pending Attendance Reminder</span>
+                            <span className="shrink-0 text-[11px] font-semibold text-cancelled tabular">{pendingCount}</span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-fg-3">
+                            Update attendance for previous {pendingCount === 1 ? 'class' : 'classes'} from your dashboard.
+                          </p>
+                        </button>
+                      </li>
+                    )}
                     {shortfalls.map((s) => (
                       <li key={s.subjectId} className="px-4 py-3 hover:bg-card-2">
                         <div className="flex items-center justify-between gap-3">
                           <span className="text-[13px] font-medium text-fg">{s.subjectName}</span>
-                          <span className="shrink-0 text-[11px] font-semibold text-fg tabular">
+                          <span className="shrink-0 text-[11px] font-semibold text-absent tabular">
                             {fmtPct(s.currentPercentage)}
                           </span>
                         </div>
@@ -146,7 +166,7 @@ function Header({
               className="flex items-center gap-2.5 rounded-lg border border-transparent py-1 pr-2 pl-1 transition-colors hover:border-line hover:bg-card"
               aria-expanded={profile}
             >
-              <span className="inline-flex size-8 items-center justify-center rounded-full border border-line bg-raised text-xs font-semibold text-fg">
+              <span className="inline-flex size-8 items-center justify-center rounded-full border border-accent/40 bg-accent/15 text-xs font-semibold text-fg-strong">
                 {initials}
               </span>
               <span className="hidden text-left leading-tight lg:block">
@@ -209,13 +229,15 @@ function SidebarNav({
                 onClick={() => onNavigate(n.id)}
                 aria-current={active ? 'page' : undefined}
                 className={cx(
-                  'group relative flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium text-fg transition-colors',
-                  active ? 'bg-raised' : 'hover:bg-card-2',
+                  'group relative flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition-colors',
+                  active
+                    ? 'bg-accent/15 text-fg-strong'
+                    : 'text-fg-2 hover:bg-card-2 hover:text-fg-strong',
                 )}
               >
-                {active && <span className="absolute top-2.5 bottom-2.5 left-0 w-[3px] rounded-full bg-fg" />}
+                {active && <span className="absolute top-2.5 bottom-2.5 left-0 w-[3px] rounded-full bg-accent" />}
                 <span className="w-4 text-[11px] text-fg-4 tabular">{String(i + 1).padStart(2, '0')}</span>
-                <Icon className="size-[18px] text-fg" />
+                <Icon className={cx('size-[18px]', active ? 'text-accent' : 'text-fg-3 group-hover:text-fg')} />
                 <span className="truncate">{n.label}</span>
               </button>
             </li>
@@ -234,24 +256,31 @@ function SidebarNav({
           ) : overall ? (
             <>
               <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-2xl font-semibold text-fg tabular">
+                <span className="text-2xl font-semibold text-fg-strong tabular">
                   {overall.conducted > 0 ? fmtPct(overall.pct) : '—'}
                 </span>
                 {target > 0 && <span className="text-xs text-fg-3">target {target}%</span>}
               </div>
               <div className="relative mt-3 h-1.5 rounded-full bg-track">
                 <div
-                  className="h-full rounded-full bg-fg"
+                  className={cx(
+                    'h-full rounded-full transition-all',
+                    overall.conducted === 0
+                      ? 'bg-accent'
+                      : overall.pct >= target
+                        ? 'bg-present'
+                        : 'bg-absent',
+                  )}
                   style={{ width: `${Math.min(100, overall.conducted > 0 ? overall.pct : 0)}%` }}
                 />
                 {target > 0 && (
-                  <span className="absolute -top-1 h-3.5 w-0.5 rounded bg-fg-3" style={{ left: `${target}%` }} />
+                  <span className="absolute -top-1 h-3.5 w-0.5 rounded bg-fg-2" style={{ left: `${target}%` }} />
                 )}
               </div>
               <div className="mt-2 text-xs text-fg-3 tabular">
                 {overall.conducted > 0
                   ? `${overall.attended} of ${overall.conducted} classes attended`
-                  : 'No attendance recorded yet'}
+                  : 'No conducted classes yet'}
               </div>
             </>
           ) : (
@@ -262,7 +291,7 @@ function SidebarNav({
           onClick={onLogout}
           className="flex h-11 w-full items-center gap-3 rounded-lg border border-line-2 px-3 text-sm font-medium text-fg transition-colors hover:bg-card-2"
         >
-          <span className="w-4 text-[11px] text-fg-4 tabular">06</span>
+          <span className="w-4 text-[11px] text-fg-4 tabular">05</span>
           <LogOut className="size-[18px]" /> Logout
         </button>
       </div>
@@ -277,6 +306,7 @@ export function AppShell({
   onLogout,
   overall,
   shortfalls,
+  pendingCount,
   analyticsLoading,
   children,
 }: {
@@ -286,6 +316,7 @@ export function AppShell({
   onLogout: () => void
   overall: OverallSummary | null
   shortfalls: SubjectAttendanceAnalytics[]
+  pendingCount: number
   analyticsLoading?: boolean
   children: ReactNode
 }) {
@@ -299,13 +330,14 @@ export function AppShell({
       <Header
         user={user}
         shortfalls={shortfalls}
+        pendingCount={pendingCount}
         onNavigate={go}
         onLogout={onLogout}
         onMenu={() => setDrawer(true)}
       />
       <div className="flex">
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
-        <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] w-64 shrink-0 border-l border-line-2 bg-side lg:block">
+        <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] w-64 shrink-0 border-l border-line bg-side lg:block">
           <SidebarNav
             page={page}
             onNavigate={go}
@@ -318,7 +350,7 @@ export function AppShell({
 
       {drawer && (
         <div className="fixed inset-0 z-50 lg:hidden">
-          <div className="absolute inset-0 bg-ink/70" onClick={() => setDrawer(false)} />
+          <div className="absolute inset-0 bg-black/55 backdrop-blur-xs" onClick={() => setDrawer(false)} />
           <aside className="absolute top-0 right-0 flex h-full w-72 flex-col border-l border-line bg-side">
             <div className="flex h-16 items-center justify-between border-b border-line-2 px-4">
               <Logo />

@@ -4,7 +4,8 @@ const otpVerificationSchema = new mongoose.Schema({
 
     name: {
         type: String,
-        required: true
+        trim: true,
+        default: ""
     },
 
     email: {
@@ -13,11 +14,6 @@ const otpVerificationSchema = new mongoose.Schema({
         lowercase: true,
         trim: true,
         unique: true
-    },
-
-    password: {
-        type: String,
-        required: true
     },
 
     otpHash: {

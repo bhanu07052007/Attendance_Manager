@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import axios from 'axios'
 import {
+  Ban,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -17,23 +18,24 @@ import { fmtPct } from '../lib/attendance'
 import { DAY_NAMES, fmtLong, fmtMedium, fromISO, monthKey, monthLabel, normalizeDateKey } from '../lib/dates'
 import { getApiErrorMessage } from '../services/api'
 import { deleteAttendance, getAttendanceHistory, updateAttendance } from '../services/attendanceService'
-import type { BackendAttendanceRecord, BackendAttendanceStatus } from '../types/api'
+import type { BackendAttendanceRecord, BackendAttendanceStatus, ClassType } from '../types/api'
 import { Button, Card, IconButton, Input, Label, Modal, PageHeader, Pill, Segmented, Select, cx } from '../components/ui'
 
-type StatusFilter = 'all' | 'present' | 'absent'
+type StatusFilter = 'all' | 'Present' | 'Absent' | 'Cancelled'
 const PAGE_SIZE = 12
 
 interface HistoryRow {
   id: string
   date: string
   dayLabel: string
+  classType: ClassType
   subjectId: string
   subjectName: string
   subjectCode: string
   startTime: string
   endTime: string
   classroom: string
-  status: 'present' | 'absent'
+  status: BackendAttendanceStatus
 }
 
 function mapRecord(record: BackendAttendanceRecord): HistoryRow {
@@ -42,35 +44,52 @@ function mapRecord(record: BackendAttendanceRecord): HistoryRow {
   const jsDay = Number.isNaN(parsedDate.getTime()) ? -1 : (parsedDate.getDay() + 6) % 7
   const subjectObj = record.subject && typeof record.subject === 'object' ? record.subject : null
   const timetableObj = record.timetable && typeof record.timetable === 'object' ? record.timetable : null
+  const extraObj = record.extraClass && typeof record.extraClass === 'object' ? record.extraClass : null
+  const classType: ClassType = record.classType === 'EXTRA' || extraObj ? 'EXTRA' : 'REGULAR'
   const dayLabel = timetableObj?.day || (jsDay >= 0 ? DAY_NAMES[jsDay] : '—')
-  const normalizedStatus = record.status.toLowerCase() === 'absent' ? 'absent' : 'present'
+
+  const raw = String(record.status || '').toLowerCase()
+  const status: BackendAttendanceStatus =
+    raw === 'cancelled' ? 'Cancelled' : raw === 'absent' ? 'Absent' : 'Present'
 
   return {
     id: record._id,
     date,
     dayLabel,
+    classType,
     subjectId: subjectObj?._id ?? (typeof record.subject === 'string' ? record.subject : 'unknown'),
     subjectName: subjectObj?.name ?? 'Unknown subject',
     subjectCode: subjectObj?.code ?? '—',
-    startTime: timetableObj?.startTime ?? '',
-    endTime: timetableObj?.endTime ?? '',
-    classroom: timetableObj?.classroom ?? '',
-    status: normalizedStatus,
+    startTime: classType === 'EXTRA' ? extraObj?.startTime ?? '' : timetableObj?.startTime ?? '',
+    endTime: classType === 'EXTRA' ? extraObj?.endTime ?? '' : timetableObj?.endTime ?? '',
+    classroom: classType === 'EXTRA' ? extraObj?.classroom ?? '' : timetableObj?.classroom ?? '',
+    status,
   }
 }
 
-function StatusBadge({ status }: { status: 'present' | 'absent' }) {
-  return status === 'present' ? (
-    <Pill variant="muted">
-      <span className="inline-flex size-3.5 items-center justify-center rounded-full bg-fg">
-        <Check className="size-2.5 text-ink" strokeWidth={3.5} />
-      </span>
-      Present
-    </Pill>
-  ) : (
-    <Pill variant="strong">
-      <span className="inline-flex size-3.5 items-center justify-center rounded-full border border-fg">
-        <X className="size-2.5 text-fg" strokeWidth={3.5} />
+function StatusBadge({ status }: { status: BackendAttendanceStatus }) {
+  if (status === 'Present') {
+    return (
+      <Pill variant="outline" className="border-present/40 bg-present/10 text-present">
+        <span className="inline-flex size-3.5 items-center justify-center rounded-full bg-present">
+          <Check className="size-2.5 text-white" strokeWidth={3.5} />
+        </span>
+        Present
+      </Pill>
+    )
+  }
+  if (status === 'Cancelled') {
+    return (
+      <Pill variant="outline" className="border-dashed border-cancelled/50 bg-cancelled/10 text-cancelled">
+        <Ban className="size-3" />
+        Cancelled
+      </Pill>
+    )
+  }
+  return (
+    <Pill variant="outline" className="border-absent/40 bg-absent/10 text-absent">
+      <span className="inline-flex size-3.5 items-center justify-center rounded-full bg-absent">
+        <X className="size-2.5 text-white" strokeWidth={3.5} />
       </span>
       Absent
     </Pill>
@@ -94,7 +113,7 @@ export function AbsenceHistory({
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [subject, setSubject] = useState('all')
-  const [status, setStatus] = useState<StatusFilter>('absent')
+  const [status, setStatus] = useState<StatusFilter>('all')
   const [page, setPage] = useState(0)
   const [open, setOpen] = useState<HistoryRow | null>(null)
 
@@ -124,14 +143,12 @@ export function AbsenceHistory({
     void loadHistory()
   }, [loadHistory, refreshToken])
 
-  const handleToggleStatus = async (row: HistoryRow, nextStatus: BackendAttendanceStatus) => {
+  const handleSetStatus = async (row: HistoryRow, nextStatus: BackendAttendanceStatus) => {
     setActionError(null)
     setMutatingId(row.id)
     try {
       await updateAttendance(row.id, nextStatus)
-      setOpen((prev) =>
-        prev && prev.id === row.id ? { ...prev, status: nextStatus === 'Absent' ? 'absent' : 'present' } : prev,
-      )
+      setOpen((prev) => (prev && prev.id === row.id ? { ...prev, status: nextStatus } : prev))
       await loadHistory()
       onChanged?.()
     } catch (err) {
@@ -168,38 +185,49 @@ export function AbsenceHistory({
   }, [records])
 
   const months = useMemo(() => {
-    const m = new Map<string, { present: number; absent: number }>()
+    const m = new Map<string, { present: number; absent: number; cancelled: number }>()
     for (const r of records) {
       const k = monthKey(fromISO(r.date))
-      const e = m.get(k) ?? { present: 0, absent: 0 }
-      e[r.status]++
+      const e = m.get(k) ?? { present: 0, absent: 0, cancelled: 0 }
+      if (r.status === 'Present') e.present++
+      else if (r.status === 'Absent') e.absent++
+      else e.cancelled++
       m.set(k, e)
     }
     return [...m.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))
   }, [records])
 
-  const filtered = records.filter(
-    (r) =>
-      (month === 'all' || monthKey(fromISO(r.date)) === month) &&
-      (!from || r.date >= from) &&
-      (!to || r.date <= to) &&
-      (subject === 'all' || r.subjectId === subject) &&
-      (status === 'all' || r.status === status),
+  const filtered = useMemo(
+    () =>
+      records.filter(
+        (r) =>
+          (month === 'all' || monthKey(fromISO(r.date)) === month) &&
+          (!from || r.date >= from) &&
+          (!to || r.date <= to) &&
+          (subject === 'all' || r.subjectId === subject) &&
+          (status === 'all' || r.status === status),
+      ),
+    [records, month, from, to, subject, status],
   )
 
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const cur = Math.min(page, pages - 1)
   const rows = filtered.slice(cur * PAGE_SIZE, cur * PAGE_SIZE + PAGE_SIZE)
-  const fAbsent = filtered.filter((r) => r.status === 'absent').length
-  const fPresent = filtered.filter((r) => r.status === 'present').length
-  const active = month !== 'all' || from || to || subject !== 'all' || status !== 'absent'
+
+  const fPresent = filtered.filter((r) => r.status === 'Present').length
+  const fAbsent = filtered.filter((r) => r.status === 'Absent').length
+  const fCancelled = filtered.filter((r) => r.status === 'Cancelled').length
+  const fConducted = fPresent + fAbsent
+  const fPct = fConducted > 0 ? (fPresent / fConducted) * 100 : 0
+
+  const active = month !== 'all' || Boolean(from) || Boolean(to) || subject !== 'all' || status !== 'all'
 
   const reset = () => {
     setMonth('all')
     setFrom('')
     setTo('')
     setSubject('all')
-    setStatus('absent')
+    setStatus('all')
     setPage(0)
   }
 
@@ -214,9 +242,9 @@ export function AbsenceHistory({
     <div className="mx-auto max-w-[1600px] space-y-6">
       <PageHeader
         title="Absence History"
-        subtitle="Your authenticated attendance records from MongoDB, with monthly summaries and filters."
+        subtitle="Inspect Present, Absent, and Cancelled attendance records. Cancelled classes are excluded from percentages."
         action={
-          <Button size="sm" onClick={loadHistory} disabled={loading}>
+          <Button size="sm" onClick={() => void loadHistory()} disabled={loading}>
             <RefreshCw className={cx('size-3.5', loading && 'animate-spin')} /> Refresh
           </Button>
         }
@@ -234,7 +262,7 @@ export function AbsenceHistory({
             <h2 className="text-base font-semibold text-fg">Could not load attendance history</h2>
             <p className="mt-1 text-sm text-fg-3">{error}</p>
           </div>
-          <Button onClick={loadHistory}>
+          <Button onClick={() => void loadHistory()}>
             <RefreshCw className="size-4" /> Retry
           </Button>
         </Card>
@@ -245,8 +273,8 @@ export function AbsenceHistory({
               <h2 className="mb-3 text-sm font-semibold text-fg">Monthly attendance history</h2>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {months.map(([k, v]) => {
-                  const total = v.present + v.absent
-                  const pct = total > 0 ? (v.present / total) * 100 : 0
+                  const conducted = v.present + v.absent
+                  const pct = conducted > 0 ? (v.present / conducted) * 100 : 0
                   const selected = month === k
                   return (
                     <button
@@ -255,20 +283,26 @@ export function AbsenceHistory({
                       aria-pressed={selected}
                       className={cx(
                         'rounded-xl border p-4 text-left transition-colors',
-                        selected ? 'border-fg bg-raised' : 'border-line bg-card hover:bg-card-2',
+                        selected ? 'border-accent bg-accent/15' : 'border-line bg-card hover:bg-card-2',
                       )}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium text-fg">{monthLabel(k)}</span>
-                        <span className="text-sm font-semibold text-fg tabular">{fmtPct(pct)}</span>
+                        <span className="text-sm font-medium text-fg-strong">{monthLabel(k)}</span>
+                        <span className="text-sm font-semibold text-fg-strong tabular">
+                          {conducted > 0 ? fmtPct(pct) : '—'}
+                        </span>
                       </div>
                       <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-track">
-                        <div className="h-full bg-fg" style={{ width: `${pct}%` }} />
+                        <div
+                          className={cx('h-full', pct >= 75 ? 'bg-present' : 'bg-absent')}
+                          style={{ width: `${pct}%` }}
+                        />
                       </div>
-                      <div className="mt-2.5 flex gap-4 text-xs text-fg-3 tabular">
-                        <span>{v.present} present</span>
-                        <span className="text-fg">{v.absent} absent</span>
-                        <span className="ml-auto">{total} classes</span>
+                      <div className="mt-2.5 flex flex-wrap gap-3 text-xs text-fg-3 tabular">
+                        <span className="text-present">{v.present} present</span>
+                        <span className="text-absent">{v.absent} absent</span>
+                        {v.cancelled > 0 && <span className="text-cancelled">{v.cancelled} cancelled</span>}
+                        <span className="ml-auto">{conducted} conducted</span>
                       </div>
                     </button>
                   )
@@ -296,13 +330,27 @@ export function AbsenceHistory({
               </div>
               <div className="w-[calc(50%-6px)] sm:w-40">
                 <Label htmlFor="f-from">From</Label>
-                <Input id="f-from" type="date" className="h-10" value={from} onChange={(e) => upd(setFrom)(e.target.value)} />
+                <Input
+                  id="f-from"
+                  type="date"
+                  className="h-10"
+                  value={from}
+                  max={to || undefined}
+                  onChange={(e) => upd(setFrom)(e.target.value)}
+                />
               </div>
               <div className="w-[calc(50%-6px)] sm:w-40">
                 <Label htmlFor="f-to">To</Label>
-                <Input id="f-to" type="date" className="h-10" value={to} min={from} onChange={(e) => upd(setTo)(e.target.value)} />
+                <Input
+                  id="f-to"
+                  type="date"
+                  className="h-10"
+                  value={to}
+                  min={from || undefined}
+                  onChange={(e) => upd(setTo)(e.target.value)}
+                />
               </div>
-              <div className="w-full sm:w-56">
+              <div className="w-full sm:w-52">
                 <Label htmlFor="f-subject">Subject</Label>
                 <Select id="f-subject" value={subject} onChange={(e) => upd(setSubject)(e.target.value)}>
                   <option value="all">All subjects</option>
@@ -315,13 +363,14 @@ export function AbsenceHistory({
               </div>
               <div>
                 <Label>Status</Label>
-                <Segmented
+                <Segmented<StatusFilter>
                   value={status}
                   onChange={upd(setStatus)}
                   options={[
                     { value: 'all', label: 'All' },
-                    { value: 'present', label: 'Present' },
-                    { value: 'absent', label: 'Absent' },
+                    { value: 'Present', label: 'Present' },
+                    { value: 'Absent', label: 'Absent' },
+                    { value: 'Cancelled', label: 'Cancelled' },
                   ]}
                 />
               </div>
@@ -332,22 +381,24 @@ export function AbsenceHistory({
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-5 py-3 text-xs text-fg-3 tabular">
               <span>
-                <strong className="font-semibold text-fg">{filtered.length}</strong> records
+                <strong className="font-semibold text-fg-strong">{filtered.length}</strong> records
               </span>
-              <span>{fPresent} present</span>
-              <span className="text-fg">{fAbsent} absent</span>
-              {records.length === 0 && (
-                <span className="ml-auto text-fg-4">No attendance records stored yet</span>
-              )}
+              <span className="text-present">{fPresent} present</span>
+              <span className="text-absent">{fAbsent} absent</span>
+              <span className="text-cancelled">{fCancelled} cancelled (excluded)</span>
+              <span className="ml-auto font-medium text-fg-strong">
+                Conducted: {fConducted > 0 ? `${fPresent}/${fConducted} (${fmtPct(fPct)})` : '0'}
+              </span>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[780px] text-left text-sm">
+              <table className="w-full min-w-[840px] text-left text-sm">
                 <thead>
                   <tr className="border-y border-line-2 bg-card-2 text-[11px] font-medium tracking-wider text-fg-3 uppercase">
                     <th className="px-5 py-3 font-medium">Date</th>
                     <th className="px-3 py-3 font-medium">Day</th>
                     <th className="px-3 py-3 font-medium">Subject</th>
+                    <th className="px-3 py-3 font-medium">Type</th>
                     <th className="px-3 py-3 font-medium">Class timing</th>
                     <th className="px-3 py-3 font-medium">Classroom</th>
                     <th className="px-3 py-3 font-medium">Status</th>
@@ -358,7 +409,7 @@ export function AbsenceHistory({
                   {rows.map((r) => (
                     <tr
                       key={r.id}
-                      className={cx('transition-colors hover:bg-card-2', r.status === 'absent' && 'bg-white/[0.015]')}
+                      className={cx('transition-colors hover:bg-card-2', r.status === 'Absent' && 'bg-absent/[0.04]')}
                     >
                       <td className="px-5 py-3 font-medium whitespace-nowrap text-fg tabular">
                         {fmtMedium(fromISO(r.date))}
@@ -367,6 +418,11 @@ export function AbsenceHistory({
                       <td className="px-3 py-3">
                         <div className="font-medium text-fg">{r.subjectName}</div>
                         <div className="text-xs text-fg-3">{r.subjectCode}</div>
+                      </td>
+                      <td className="px-3 py-3">
+                        <Pill variant={r.classType === 'EXTRA' ? 'strong' : 'outline'}>
+                          {r.classType === 'EXTRA' ? 'Extra Class' : 'Regular'}
+                        </Pill>
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-fg-2 tabular">
                         {r.startTime && r.endTime ? `${r.startTime}–${r.endTime}` : '—'}
@@ -384,12 +440,10 @@ export function AbsenceHistory({
                   ))}
                   {rows.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="px-5 py-14 text-center text-sm text-fg-3">
+                      <td colSpan={8} className="px-5 py-14 text-center text-sm text-fg-3">
                         {records.length === 0
                           ? 'No attendance records have been recorded for your account yet.'
-                          : status === 'absent'
-                            ? 'No absences match these filters. Switch Status to "All" to view present records.'
-                            : 'No records match these filters.'}
+                          : 'No records match the selected filters.'}
                       </td>
                     </tr>
                   )}
@@ -426,7 +480,7 @@ export function AbsenceHistory({
             record={open}
             busy={open ? mutatingId === open.id : false}
             actionError={actionError}
-            onToggleStatus={handleToggleStatus}
+            onSetStatus={handleSetStatus}
             onDelete={handleDeleteRecord}
             onClose={() => {
               setActionError(null)
@@ -443,14 +497,14 @@ function RecordDetailsModal({
   record,
   busy,
   actionError,
-  onToggleStatus,
+  onSetStatus,
   onDelete,
   onClose,
 }: {
   record: HistoryRow | null
   busy: boolean
   actionError: string | null
-  onToggleStatus: (row: HistoryRow, status: BackendAttendanceStatus) => void
+  onSetStatus: (row: HistoryRow, status: BackendAttendanceStatus) => void
   onDelete: (row: HistoryRow) => void
   onClose: () => void
 }) {
@@ -458,15 +512,16 @@ function RecordDetailsModal({
   const rows: [string, string][] = [
     ['Date', fmtLong(fromISO(record.date))],
     ['Day', record.dayLabel],
+    ['Type', record.classType === 'EXTRA' ? 'Extra Class' : 'Regular'],
     ['Subject', record.subjectCode !== '—' ? `${record.subjectName} (${record.subjectCode})` : record.subjectName],
     ['Class timing', record.startTime && record.endTime ? `${record.startTime} – ${record.endTime}` : '—'],
     ['Classroom', record.classroom || '—'],
   ]
-  const nextStatus: BackendAttendanceStatus = record.status === 'absent' ? 'Present' : 'Absent'
+  const options: BackendAttendanceStatus[] = ['Present', 'Absent', 'Cancelled']
   return (
     <Modal open onClose={onClose} title="Attendance record details">
       {actionError && (
-        <div role="alert" className="mb-4 flex gap-2 rounded-lg border border-fg-4 bg-card-2 p-3 text-xs text-fg">
+        <div role="alert" className="mb-4 flex gap-2 rounded-lg border border-absent/50 bg-absent/10 p-3 text-xs text-absent">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" />
           <span>{actionError}</span>
         </div>
@@ -483,22 +538,29 @@ function RecordDetailsModal({
           </div>
         ))}
       </dl>
-      {record.status === 'absent' && (
-        <div className="mt-4 rounded-lg border border-dashed border-line p-4 text-xs leading-relaxed text-fg-2">
-          Submitting absence applications from the portal is not yet connected to the backend. Contact your faculty
-          advisor if you need to submit supporting documentation.
+
+      <div className="mt-4">
+        <div className="mb-2 text-xs font-medium text-fg-3">Update status</div>
+        <div className="grid grid-cols-3 gap-2">
+          {options.map((opt) => (
+            <Button
+              key={opt}
+              size="sm"
+              variant={record.status === opt ? 'primary' : 'secondary'}
+              disabled={busy || record.status === opt}
+              onClick={() => onSetStatus(record, opt)}
+            >
+              {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+              {opt}
+            </Button>
+          ))}
         </div>
-      )}
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={busy} onClick={() => onToggleStatus(record, nextStatus)}>
-            {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
-            Mark as {nextStatus}
-          </Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onDelete(record)}>
-            <Trash2 className="size-3.5" /> Delete
-          </Button>
-        </div>
+      </div>
+
+      <div className="mt-5 flex items-center justify-between gap-2">
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => onDelete(record)}>
+          <Trash2 className="size-3.5" /> Delete record
+        </Button>
         <Button variant="primary" onClick={onClose}>
           Done
         </Button>

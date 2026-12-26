@@ -14,10 +14,22 @@ const attendanceSchema = new mongoose.Schema(
             required: true
         },
 
+        classType: {
+            type: String,
+            enum: ["REGULAR", "EXTRA"],
+            default: "REGULAR"
+        },
+
         timetable: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "Timetable",
-            required: true
+            default: null
+        },
+
+        extraClass: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "ExtraClass",
+            default: null
         },
 
         date: {
@@ -27,9 +39,8 @@ const attendanceSchema = new mongoose.Schema(
 
         status: {
             type: String,
-            enum: ["Present", "Absent"],
-            required: true,
-            default: "Present"
+            enum: ["Present", "Absent", "Cancelled"],
+            required: true
         }
     },
     {
@@ -37,7 +48,7 @@ const attendanceSchema = new mongoose.Schema(
     }
 );
 
-// Prevent duplicate attendance for the same class on the same date.
+// Prevent duplicate attendance for the same regular timetable class on the same date.
 attendanceSchema.index(
     {
         student: 1,
@@ -45,7 +56,25 @@ attendanceSchema.index(
         date: 1
     },
     {
-        unique: true
+        unique: true,
+        partialFilterExpression: {
+            timetable: { $type: "objectId" }
+        }
+    }
+);
+
+// Prevent duplicate attendance for the same one-time extra class occurrence.
+attendanceSchema.index(
+    {
+        student: 1,
+        extraClass: 1,
+        date: 1
+    },
+    {
+        unique: true,
+        partialFilterExpression: {
+            extraClass: { $type: "objectId" }
+        }
     }
 );
 

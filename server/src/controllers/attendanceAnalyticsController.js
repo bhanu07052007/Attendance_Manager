@@ -1,6 +1,7 @@
 import AttendanceSettings from "../models/AttendanceSettings.js";
 import CalendarException from "../models/CalendarException.js";
 import Timetable from "../models/Timetable.js";
+import ExtraClass from "../models/ExtraClass.js";
 import Attendance from "../models/Attendance.js";
 import Subject from "../models/Subject.js";
 
@@ -169,6 +170,8 @@ export const getAttendanceSettings = async (req, res) => {
 
 const calculateRemainingClasses = (
     subjectTimetable,
+    subjectExtras,
+    subjectAttendance,
     exceptions,
     subjectId,
     endDate
@@ -183,9 +186,9 @@ const calculateRemainingClasses = (
     );
 
     const lastDate = new Date(
-        endDate.getFullYear(),
-        endDate.getMonth(),
-        endDate.getDate()
+        endDate.getUTCFullYear(),
+        endDate.getUTCMonth(),
+        endDate.getUTCDate()
     );
 
     let remaining = 0;
@@ -194,42 +197,52 @@ const calculateRemainingClasses = (
     const cancelledClasses = new Set();
 
     exceptions.forEach(exception => {
-
         const dateKey = getExceptionDateKey(exception.date);
 
         if (exception.type === "HOLIDAY") {
             holidayDates.add(dateKey);
         }
 
-        if (
-            exception.type === "CANCELLED" &&
-            exception.subject
-        ) {
+        if (exception.type === "CANCELLED" && exception.subject) {
             cancelledClasses.add(
                 `${dateKey}_${exception.subject.toString()}`
             );
         }
     });
 
+    // Exclude any occurrence that already has an attendance record (Present, Absent, or Cancelled)
+    const finalizedRegular = new Set();
+    const finalizedExtra = new Set();
+
+    subjectAttendance.forEach(rec => {
+        const dateKey = getExceptionDateKey(rec.date);
+        if (rec.timetable) {
+            finalizedRegular.add(`${dateKey}_${rec.timetable.toString()}`);
+        }
+        if (rec.extraClass) {
+            finalizedExtra.add(`${dateKey}_${rec.extraClass.toString()}`);
+        }
+    });
+
     const date = new Date(startDate);
 
     while (date <= lastDate) {
-
         const currentDay = date.getDay();
         const dateKey = getDateKey(date);
 
         if (!holidayDates.has(dateKey)) {
-
             const matchingClasses = subjectTimetable.filter(
                 item => dayMap[item.day] === currentDay
             );
 
             matchingClasses.forEach(item => {
+                const cancellationKey = `${dateKey}_${subjectId.toString()}`;
+                const occurrenceKey = `${dateKey}_${item._id.toString()}`;
 
-                const cancellationKey =
-                    `${dateKey}_${subjectId.toString()}`;
-
-                if (cancelledClasses.has(cancellationKey)) {
+                if (
+                    cancelledClasses.has(cancellationKey) ||
+                    finalizedRegular.has(occurrenceKey)
+                ) {
                     return;
                 }
 
@@ -238,18 +251,38 @@ const calculateRemainingClasses = (
                     .map(Number);
 
                 const classStart = new Date(date);
-
                 classStart.setHours(hours, minutes, 0, 0);
 
                 if (classStart > today) {
                     remaining++;
                 }
-
             });
         }
 
         date.setDate(date.getDate() + 1);
     }
+
+    // Include future, non-cancelled, non-finalized one-time EXTRA classes
+    const todayKey = getDateKey(startDate);
+    const lastKey = getDateKey(lastDate);
+
+    subjectExtras.forEach(extra => {
+        if (extra.isCancelled) return;
+        const dateKey = getExceptionDateKey(extra.date);
+
+        if (dateKey < todayKey || dateKey > lastKey) return;
+        if (holidayDates.has(dateKey)) return;
+        if (cancelledClasses.has(`${dateKey}_${subjectId.toString()}`)) return;
+        if (finalizedExtra.has(`${dateKey}_${extra._id.toString()}`)) return;
+
+        const [year, month, day] = dateKey.split("-").map(Number);
+        const [hours, minutes] = extra.startTime.split(":").map(Number);
+        const classStart = new Date(year, month - 1, day, hours, minutes, 0, 0);
+
+        if (classStart > today) {
+            remaining++;
+        }
+    });
 
     return remaining;
 };
@@ -264,10 +297,8 @@ const calculateClassesNeeded = (
     totalConducted,
     target
 ) => {
-
     const absent = totalConducted - attended;
 
-    // Already achieved
     if (
         totalConducted > 0 &&
         (attended / totalConducted) * 100 >= target
@@ -275,7 +306,6 @@ const calculateClassesNeeded = (
         return 0;
     }
 
-    // A 100% target cannot be recovered after any absence
     if (target === 100) {
         return absent === 0 ? 0 : null;
     }
@@ -301,7 +331,6 @@ const calculateSafeBunks = (
     remaining,
     target
 ) => {
-
     const futureClassesToAttend = remaining;
 
     const maximumMisses = Math.floor(
@@ -319,13 +348,11 @@ const calculateSafeBunks = (
 
 
 // ==========================================
-// ATTENDANCE ANALYTICS FOR ALL SUBJECTS
+// ATTENDANCE ANALYTICS FOR ALL SUBJECTS + OVERALL
 // ==========================================
 
 export const getAttendanceAnalytics = async (req, res) => {
     try {
-
-        // IMPORTANT: JWT contains id, not _id
         const studentId = req.user.id;
 
         if (!studentId) {
@@ -335,7 +362,6 @@ export const getAttendanceAnalytics = async (req, res) => {
             });
         }
 
-        // Get student's global settings
         const settings = await AttendanceSettings.findOne({
             student: studentId
         });
@@ -348,63 +374,68 @@ export const getAttendanceAnalytics = async (req, res) => {
         }
 
         const required = settings.requiredPercentage;
+        const safeTarget = required + settings.safetyMargin;
 
-        const safeTarget =
-            required + settings.safetyMargin;
-
-        // Get student's subjects
-        const subjects = await Subject.find({
-            student: studentId
-        });
-
-        // Get student's timetable
-        const timetable = await Timetable.find({
-            student: studentId
-        });
-
-        // Get calendar exceptions once
-        const exceptions = await CalendarException.find({
-            student: studentId
-        });
+        const [subjects, timetable, extraClasses, allAttendance, exceptions] = await Promise.all([
+            Subject.find({ student: studentId }),
+            Timetable.find({ student: studentId }),
+            ExtraClass.find({ student: studentId }),
+            Attendance.find({ student: studentId }),
+            CalendarException.find({ student: studentId })
+        ]);
 
         const analytics = [];
 
-        for (const subject of subjects) {
+        let overallConducted = 0;
+        let overallAttended = 0;
+        let overallAbsent = 0;
+        let overallCancelled = 0;
+        let overallRemaining = 0;
 
-            // Filter timetable for this subject
+        for (const subject of subjects) {
+            const subjectIdStr = subject._id.toString();
+
             const subjectTimetable = timetable.filter(
-                item =>
-                    item.subject.toString() === subject._id.toString()
+                item => item.subject.toString() === subjectIdStr
             );
 
-            // Get attendance records
-            const attendanceRecords = await Attendance.find({
-                student: studentId,
-                subject: subject._id
-            });
+            const subjectExtras = extraClasses.filter(
+                item => item.subject.toString() === subjectIdStr
+            );
 
-            const totalConducted = attendanceRecords.length;
+            const attendanceRecords = allAttendance.filter(
+                record => record.subject.toString() === subjectIdStr
+            );
 
+            // Cancelled classes are excluded from both numerator and denominator
             const attended = attendanceRecords.filter(
                 record => record.status === "Present"
             ).length;
 
-            const absent = totalConducted - attended;
+            const absent = attendanceRecords.filter(
+                record => record.status === "Absent"
+            ).length;
+
+            const cancelled = attendanceRecords.filter(
+                record => record.status === "Cancelled"
+            ).length;
+
+            const totalConducted = attended + absent;
 
             const currentPercentage =
                 totalConducted > 0
                     ? (attended / totalConducted) * 100
                     : 0;
 
-            // Calculate remaining classes
             const remaining = calculateRemainingClasses(
                 subjectTimetable,
+                subjectExtras,
+                attendanceRecords,
                 exceptions,
                 subject._id,
                 settings.semesterEndDate
             );
 
-            // Calculate safe bunks
             const safeBunks = calculateSafeBunks(
                 attended,
                 totalConducted,
@@ -412,7 +443,6 @@ export const getAttendanceAnalytics = async (req, res) => {
                 safeTarget
             );
 
-            // Calculate classes needed
             const requiredClasses = calculateClassesNeeded(
                 attended,
                 totalConducted,
@@ -425,70 +455,69 @@ export const getAttendanceAnalytics = async (req, res) => {
                 safeTarget
             );
 
+            overallConducted += totalConducted;
+            overallAttended += attended;
+            overallAbsent += absent;
+            overallCancelled += cancelled;
+            overallRemaining += remaining;
+
             analytics.push({
-
                 subjectId: subject._id,
-
                 subjectName: subject.name,
-
+                subjectCode: subject.code,
                 totalConducted,
-
                 attended,
-
                 absent,
-
-                currentPercentage: Number(
-                    currentPercentage.toFixed(2)
-                ),
-
+                cancelled,
+                currentPercentage: Number(currentPercentage.toFixed(2)),
                 requiredPercentage: required,
-
                 safeTarget,
-
                 remainingClasses: remaining,
-
                 safeBunks,
-
-                classesToAttendForRequired:
-                    requiredClasses,
-
-                classesToAttendForSafeTarget:
-                    safeRequiredClasses,
-
+                classesToAttendForRequired: requiredClasses,
+                classesToAttendForSafeTarget: safeRequiredClasses,
                 canReachRequiredTarget:
                     requiredClasses !== null &&
                     requiredClasses <= remaining,
-
                 canReachSafeTarget:
                     safeRequiredClasses !== null &&
                     safeRequiredClasses <= remaining
-
             });
         }
 
+        // Single authoritative overall calculation: (Total Attended / Total Conducted) * 100
+        const overallPct =
+            overallConducted > 0
+                ? Number(((overallAttended / overallConducted) * 100).toFixed(2))
+                : 0;
+
         return res.status(200).json({
-
             success: true,
-
             settings: {
                 requiredPercentage: required,
                 safetyMargin: settings.safetyMargin,
                 safeTarget,
                 semesterEndDate: settings.semesterEndDate
             },
-
+            overall: {
+                conducted: overallConducted,
+                attended: overallAttended,
+                absent: overallAbsent,
+                cancelled: overallCancelled,
+                remaining: overallRemaining,
+                pct: overallPct,
+                requiredPercentage: required,
+                safeTarget
+            },
             data: analytics
-
         });
 
     } catch (error) {
-
         console.error("Attendance Analytics Error:", error);
 
         return res.status(500).json({
             success: false,
             message: "Unable to calculate attendance analytics"
         });
-
     }
 };
