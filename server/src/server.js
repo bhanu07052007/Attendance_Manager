@@ -99,7 +99,8 @@ app.use((err, req, res, next) => {
 });
 
 // Server Configuration
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT) || 5000;
+const HOST = "0.0.0.0";
 
 const REQUIRED_ENV_VARS = ["MONGO_URI", "JWT_SECRET", "OTP_SECRET"];
 
@@ -113,8 +114,8 @@ const startServer = async () => {
 
         await connectDB();
 
-        app.listen(PORT, () => {
-            console.log(`Server running on port ${PORT}`);
+        app.listen(PORT, HOST, () => {
+            console.log(`Server running on http://${HOST}:${PORT}`);
         });
 
     } catch (error) {

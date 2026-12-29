@@ -77,7 +77,9 @@ export function getApiErrorMessage(error: unknown, fallback = 'Something went wr
       return serverMessage
     }
     if (!error.response) {
-      return 'Unable to reach the server. Make sure the backend is running on port 5000.'
+      return import.meta.env.PROD
+        ? 'Unable to reach the server right now. It may be starting up or temporarily unavailable—please try again in a few seconds.'
+        : 'Unable to reach the server. Make sure the backend is running on port 5000.'
     }
   }
   if (error instanceof Error && error.message.trim()) {
