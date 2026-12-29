@@ -13,7 +13,9 @@ import authRoutes from "./routes/authRoutes.js";
 
 const app = express();
 
-// CORS Configuration: restrict origins via ALLOWED_ORIGINS in production
+// CORS Configuration: restrict origins via ALLOWED_ORIGINS and/or FRONTEND_URL
+const normalizeOrigin = (value) => value.trim().replace(/\/+$/, "");
+
 const defaultDevOrigins = [
     "http://localhost:8443",
     "http://localhost:5173",
@@ -21,10 +23,18 @@ const defaultDevOrigins = [
     "http://127.0.0.1:5173"
 ];
 
-const configuredOrigins = (process.env.ALLOWED_ORIGINS || "")
-    .split(",")
-    .map((o) => o.trim())
-    .filter(Boolean);
+const parseOrigins = (value = "") =>
+    value
+        .split(",")
+        .map(normalizeOrigin)
+        .filter(Boolean);
+
+const configuredOrigins = [
+    ...new Set([
+        ...parseOrigins(process.env.ALLOWED_ORIGINS),
+        ...parseOrigins(process.env.FRONTEND_URL)
+    ])
+];
 
 const allowedOrigins =
     process.env.NODE_ENV === "production"
@@ -33,22 +43,24 @@ const allowedOrigins =
             ? configuredOrigins
             : defaultDevOrigins;
 
-app.use(
-    cors({
-        origin(origin, callback) {
-            // Allow requests without Origin header (e.g. curl, health checks, server-to-server)
-            if (!origin) {
-                return callback(null, true);
-            }
-            if (allowedOrigins.includes(origin)) {
-                return callback(null, true);
-            }
-            return callback(new Error("Origin not allowed by CORS policy"));
-        },
-        methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allowedHeaders: ["Content-Type", "Authorization"]
-    })
-);
+const corsOptions = {
+    origin(origin, callback) {
+        // Allow requests without Origin header (e.g. curl, health checks, server-to-server)
+        if (!origin) {
+            return callback(null, true);
+        }
+        if (allowedOrigins.includes(normalizeOrigin(origin))) {
+            return callback(null, true);
+        }
+        return callback(new Error("Origin not allowed by CORS policy"));
+    },
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    optionsSuccessStatus: 204
+};
+
+app.use(cors(corsOptions));
+app.options("*", cors(corsOptions));
 
 // Middleware
 app.use(express.json());
