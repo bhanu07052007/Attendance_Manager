@@ -1,12 +1,10 @@
-import transporter from "../config/emailConfig.js";
+import { sendGmailEmail } from "../config/emailConfig.js";
 
 const sendOTPEmail = async (email, otp) => {
-
-    await transporter.sendMail({
-        from: `"Attendance Manager" <${process.env.EMAIL_USER}>`,
+    return sendGmailEmail({
+        fromName: "Attendance Manager",
         to: email,
         subject: "Attendance Manager - Email Verification",
-
         html: `
             <div style="font-family: Arial; padding: 20px;">
                 <h2>Attendance Manager</h2>

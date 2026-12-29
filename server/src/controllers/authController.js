@@ -113,7 +113,7 @@ export const sendLoginOTP = async (req, res) => {
                 otpHash
             });
 
-            console.error("Email Error:", emailError);
+            console.error("Email Error:", emailError?.message || "Failed to send verification email");
 
             return res.status(500).json({
                 success: false,

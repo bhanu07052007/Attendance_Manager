@@ -4,19 +4,18 @@ import generateOTP from "./utils/otpGenerator.js";
 import sendOTPEmail from "./utils/sendOTPEmail.js";
 
 const testOTPEmail = async () => {
+    const recipient = process.argv[2] || "cs24b1032@iiitdm.ac.in";
+
     try {
-        // Generate OTP
+        // Generate OTP (never log OTP values)
         const otp = generateOTP();
 
-        console.log("Generated OTP:", otp);
+        const result = await sendOTPEmail(recipient, otp);
 
-        // Send OTP to your email
-        await sendOTPEmail("cs24b1032@iiitdm.ac.in", otp);
-
-        console.log("OTP email sent successfully!");
-
+        console.log("OTP email sent successfully! Gmail Message ID:", result?.id);
     } catch (error) {
-        console.error("Failed to send OTP:", error.message);
+        console.error("Failed to send OTP:", error?.message || "Unknown email error");
+        process.exitCode = 1;
     }
 };
 
