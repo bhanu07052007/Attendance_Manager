@@ -17,6 +17,7 @@
 ## Table of Contents
 
 - [Project Overview](#project-overview)
+- [Live Deployment](#live-deployment)
 - [Key Features](#key-features)
 - [Technology Stack](#technology-stack)
 - [System Architecture](#system-architecture)
@@ -59,6 +60,38 @@ College students must continuously maintain minimum attendance thresholds (such 
 
 ### Target Users
 Undergraduate and postgraduate students at **IIITDM Kancheepuram** with official `@iiitdm.ac.in` email addresses who want structured, accurate, self-managed attendance tracking and semester planning.
+
+---
+
+## Live Deployment
+
+Attendance Manager is live and deployed as separate frontend and backend services on Render. For production configuration details, see [Deployment Architecture](#deployment-architecture).
+
+### Frontend Application
+
+This is the live application interface where students sign in, manage subjects and timetables, track daily attendance, view history, and run attendance calculations.
+
+- **URL:** `https://attendance-manager-v2fu.onrender.com/`
+- **Launch:** [Open Attendance Manager](https://attendance-manager-v2fu.onrender.com/)
+
+### Backend API
+
+This is the deployed backend server providing API services, authentication, attendance tracking, and analytics to the frontend application.
+
+- **URL:** `https://attendance-manager-backend-imlp.onrender.com`
+- **Access:** [Backend API](https://attendance-manager-backend-imlp.onrender.com)
+
+### Architecture
+
+```text
+User
+  ↓
+React Frontend (Render)
+  ↓
+Node.js / Express Backend (Render)
+  ↓
+MongoDB Atlas
+```
 
 ---
 
