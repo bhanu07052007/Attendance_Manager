@@ -12,10 +12,55 @@ const REQUIRED_GMAIL_ENV_VARS = [
     "EMAIL_USER"
 ];
 
+const GMAIL_SEND_SCOPES = [
+    "https://www.googleapis.com/auth/gmail.send",
+    "https://www.googleapis.com/auth/gmail.compose",
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://mail.google.com/"
+];
+
 // In-memory access token cache (never logged or returned outside this module)
 let cachedAccessToken = null;
 let cachedTokenExpiry = 0;
 let inFlightRefreshPromise = null;
+
+const hasWrappingQuotes = (value) =>
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'")));
+
+const getSafeCredentialDiagnostics = ({ clientId, clientSecret, refreshToken, emailUser }) => ({
+    tokenEndpoint: GOOGLE_TOKEN_URL,
+    clientIdEndsWithGoogleDomain: clientId.endsWith(".apps.googleusercontent.com"),
+    clientIdHasWrappingQuotes: hasWrappingQuotes(clientId),
+    clientIdHasWhitespace: /\s/.test(clientId),
+    clientSecretHasWrappingQuotes: hasWrappingQuotes(clientSecret),
+    clientSecretHasWhitespace: /\s/.test(clientSecret),
+    refreshTokenHasStandardPrefix: refreshToken.startsWith("1//"),
+    refreshTokenHasWrappingQuotes: hasWrappingQuotes(refreshToken),
+    refreshTokenHasWhitespace: /\s/.test(refreshToken),
+    emailUserLooksValid: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailUser)
+});
+
+const getOAuthErrorHint = (oauthError) => {
+    switch (oauthError) {
+        case "unauthorized_client":
+            return "GOOGLE_REFRESH_TOKEN was not issued for this GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET pair (for example, generated in OAuth Playground without 'Use your own OAuth credentials', or issued by a different OAuth client).";
+        case "invalid_client":
+            return "GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET is invalid, mismatched, or wrapped in quotes.";
+        case "invalid_grant":
+            return "GOOGLE_REFRESH_TOKEN is expired, revoked, malformed, or issued while the OAuth consent screen was in Testing mode (7-day expiry).";
+        default:
+            return null;
+    }
+};
+
+const getGmailApiErrorHint = (status) => {
+    if (status === 403) {
+        return "Ensure Gmail API is enabled in Google Cloud Console and the refresh token includes the https://www.googleapis.com/auth/gmail.send scope for EMAIL_USER.";
+    }
+    return null;
+};
 
 const getGmailCredentials = () => {
     const missing = REQUIRED_GMAIL_ENV_VARS.filter(
@@ -120,7 +165,8 @@ export const buildRawMimeMessage = ({ fromName = "Attendance Manager", fromEmail
     return Buffer.from(mimeLines.join("\r\n"), "utf8").toString("base64url");
 };
 
-const fetchNewAccessToken = async ({ clientId, clientSecret, refreshToken }) => {
+const fetchNewAccessToken = async (credentials) => {
+    const { clientId, clientSecret, refreshToken } = credentials;
     const body = new URLSearchParams({
         client_id: clientId,
         client_secret: clientSecret,
@@ -138,9 +184,20 @@ const fetchNewAccessToken = async ({ clientId, clientSecret, refreshToken }) => 
 
         const accessToken = response?.data?.access_token;
         const expiresInSeconds = Number(response?.data?.expires_in);
+        const grantedScope = response?.data?.scope;
 
         if (typeof accessToken !== "string" || !accessToken.trim()) {
             throw new Error("Gmail OAuth2 token endpoint did not return an access token.");
+        }
+
+        if (typeof grantedScope === "string" && grantedScope.trim()) {
+            const scopes = grantedScope.split(/\s+/).filter(Boolean);
+            const hasSendScope = GMAIL_SEND_SCOPES.some((allowed) => scopes.includes(allowed));
+            if (!hasSendScope) {
+                console.warn(
+                    "Gmail OAuth2 Warning: refreshed access token does not list a Gmail send scope. Expected https://www.googleapis.com/auth/gmail.send."
+                );
+            }
         }
 
         const ttlMs =
@@ -157,7 +214,22 @@ const fetchNewAccessToken = async ({ clientId, clientSecret, refreshToken }) => 
         if (error?.message === "Gmail OAuth2 token endpoint did not return an access token.") {
             throw error;
         }
-        throw new Error(`Gmail OAuth2 token refresh failed (${extractSafeErrorSummary(error)})`);
+        const summary = extractSafeErrorSummary(error);
+        const oauthError =
+            typeof error?.response?.data?.error === "string"
+                ? error.response.data.error
+                : null;
+        const hint = getOAuthErrorHint(oauthError);
+
+        console.error("Gmail OAuth2 Diagnostics:", {
+            status: error?.response?.status ?? null,
+            oauthError,
+            hint,
+            credentials: getSafeCredentialDiagnostics(credentials)
+        });
+
+        const suffix = hint ? ` Hint: ${hint}` : "";
+        throw new Error(`Gmail OAuth2 token refresh failed (${summary}).${suffix}`);
     }
 };
 
@@ -237,8 +309,9 @@ export const sendGmailEmail = async ({ to, subject, html, fromName = "Attendance
                 if (retryError?.message === "Gmail API did not return a message ID.") {
                     throw retryError;
                 }
+                const retryHint = getGmailApiErrorHint(retryError?.response?.status);
                 throw new Error(
-                    `Gmail API send failed after token refresh (${extractSafeErrorSummary(retryError)})`
+                    `Gmail API send failed after token refresh (${extractSafeErrorSummary(retryError)})${retryHint ? `. Hint: ${retryHint}` : ""}`
                 );
             }
         }
@@ -247,7 +320,10 @@ export const sendGmailEmail = async ({ to, subject, html, fromName = "Attendance
             throw error;
         }
 
-        throw new Error(`Gmail API send failed (${extractSafeErrorSummary(error)})`);
+        const apiHint = getGmailApiErrorHint(error?.response?.status);
+        throw new Error(
+            `Gmail API send failed (${extractSafeErrorSummary(error)})${apiHint ? `. Hint: ${apiHint}` : ""}`
+        );
     }
 };
 
